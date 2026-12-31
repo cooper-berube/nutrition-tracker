@@ -6,7 +6,7 @@ import * as db from './db.js';
 export const DEFAULT_SETTINGS = {
   weightUnit: 'lb',
   waterUnit: 'oz',
-  geminiModel: 'gemini-2.5-flash',
+  geminiModel: 'gemini-3.5-flash-lite',
 };
 
 /** Default goals: all unset until the user chooses. */

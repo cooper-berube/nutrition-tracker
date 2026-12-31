@@ -30,8 +30,10 @@ const DEFAULT_TIMEOUT_MS = 20_000;
  * Fetch JSON, turning network and HTTP failures into ApiError.
  *
  * @param url - The request URL. Never logged.
- * @param options - `{ service, init, timeoutMs, statusMessages }`, where
- *     statusMessages maps an HTTP status to `{ kind, message }`.
+ * @param options - `{ service, init, timeoutMs, statusMessages, classify }`.
+ *     statusMessages maps an HTTP status to `{ kind, message }`. classify
+ *     is called as `classify(status, body)` for error responses and may
+ *     return an ApiError to use instead of the default mapping.
  * @returns The parsed JSON body.
  * @throws ApiError on any failure.
  */
@@ -41,6 +43,7 @@ export async function fetchJson(url, options = {}) {
     init = {},
     timeoutMs = DEFAULT_TIMEOUT_MS,
     statusMessages = {},
+    classify = null,
   } = options;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     throw offlineError(service);
@@ -78,7 +81,10 @@ export async function fetchJson(url, options = {}) {
     body = null;
   }
   if (!res.ok) {
-    throw httpError(res.status, service, statusMessages);
+    throw (
+      classify?.(res.status, body) ??
+      httpError(res.status, service, statusMessages)
+    );
   }
   if (body === null) {
     throw new ApiError(

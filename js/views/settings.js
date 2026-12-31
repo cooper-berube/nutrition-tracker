@@ -119,7 +119,7 @@ function keysCard(settings, geminiKey, usdaKey) {
         onclick: async () => {
           const model = modelInput.value.trim();
           if (!/^[\w.-]+$/.test(model)) {
-            ui.toast('Enter a model name like gemini-2.5-flash', {
+            ui.toast('Enter a model name like gemini-3.5-flash-lite', {
               error: true,
             });
             return;

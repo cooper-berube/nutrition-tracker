@@ -7,6 +7,7 @@
  */
 
 import * as add from './views/add.js';
+import * as ai from './views/ai.js';
 import * as goals from './views/goals.js';
 import * as review from './views/review.js';
 import * as scan from './views/scan.js';
@@ -19,6 +20,7 @@ import * as ui from './ui/components.js';
 const ROUTES = {
   today,
   add,
+  ai,
   review,
   entry: review,
   scan,

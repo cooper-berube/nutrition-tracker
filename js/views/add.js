@@ -15,6 +15,24 @@ export const tab = 'today';
  */
 const METHODS = [
   {
+    id: 'photo',
+    icon: 'camera',
+    title: 'Meal photo',
+    detail: 'AI estimate from a picture of your food',
+    start: ({ date, meal }) => {
+      location.hash = `#/ai?mode=photo&date=${date}&meal=${meal}`;
+    },
+  },
+  {
+    id: 'text',
+    icon: 'text',
+    title: 'Describe a meal',
+    detail: 'AI estimate from a few words, like “two eggs and toast”',
+    start: ({ date, meal }) => {
+      location.hash = `#/ai?mode=text&date=${date}&meal=${meal}`;
+    },
+  },
+  {
     id: 'barcode',
     icon: 'barcode',
     title: 'Scan barcode',

@@ -338,7 +338,9 @@ function itemCard(item, { onChange, onRemove }) {
       el('span', { class: 'label' }, 'Amount'),
       el('div', { class: 'amount-row' }, amountInput, unitSelect),
     ),
-    item.food.basis === 'serving'
+    // Only manual entries lack a known weight; for AI estimates the
+    // serving weight is the estimated portion and shouldn't be edited.
+    item.food.basis === 'serving' && item.source === 'manual'
       ? ui.field(
           'Grams per serving',
           servingInput,

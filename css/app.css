@@ -935,3 +935,15 @@ input[type='search'].input::-webkit-search-decoration {
 p:empty {
   display: none;
 }
+
+.photo-preview {
+  width: 100%;
+  max-height: 320px;
+  object-fit: cover;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.photo-preview[hidden] {
+  display: none;
+}
