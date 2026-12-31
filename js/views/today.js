@@ -1,8 +1,8 @@
 /** Today tab: the daily dashboard. */
 
 import * as db from '../db.js';
-import * as backup from '../lib/backup.js';
 import * as draft from '../draft.js';
+import * as backup from '../lib/backup.js';
 import * as dates from '../lib/dates.js';
 import * as nutrition from '../lib/nutrition.js';
 import * as stats from '../lib/stats.js';
@@ -11,15 +11,20 @@ import * as prefs from '../prefs.js';
 import * as ui from '../ui/components.js';
 
 const { el } = ui;
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** The tab this view belongs to. */
 export const tab = 'today';
+
+/** Water added by the + button first, then the extra sheet sizes. */
+const WATER_STEPS = { oz: [8, 12, 16], ml: [250, 350, 500] };
 
 /**
  * Render the dashboard for the date in the `date` query parameter.
  *
  * @param root - Container element.
  * @param route - `{ params }` from the router.
+ * @returns A cleanup function for the swipe listeners.
  */
 export async function render(root, { params }) {
   const today = dates.todayKey();
@@ -35,8 +40,7 @@ export async function render(root, { params }) {
 
   ui.mount(
     root,
-    dateHeader(date, today),
-    backToToday(date, today),
+    header(date, today),
     remind
       ? ui.notice(
           "You haven't exported a backup in 14 days. Your diary is stored " +
@@ -49,20 +53,20 @@ export async function render(root, { params }) {
           ),
         )
       : null,
-    caloriesCard(sums, goals),
-    macrosCard(sums, goals),
-    await waterCard(date, goals.waterMl, settings.waterUnit),
-    mealsList(entries, date),
+    ring(sums, goals),
+    macros(sums, goals, entries.length),
+    await waterRow(date, goals.waterMl, settings.waterUnit),
+    mealList(entries, date),
     el(
       'a',
       {
-        class: 'button primary add-fab',
+        class: 'button primary add-button',
         href: `#/add?date=${date}&meal=${draft.mealForTime()}`,
       },
-      ui.icon('plus'),
       'Add food',
     ),
   );
+  return enableSwipe(root, date);
 }
 
 async function shouldRemind() {
@@ -79,21 +83,158 @@ async function shouldRemind() {
   });
 }
 
-/** Quick-add sizes in each water unit. */
-const WATER_STEPS = { oz: [8, 12, 16], ml: [250, 350, 500] };
+function header(date, today) {
+  const isToday = date === today;
+  const picker = el('input', {
+    type: 'date',
+    class: 'date-overlay',
+    value: date,
+    'aria-label': 'Choose a day',
+    onchange: (e) => {
+      if (dates.isValidKey(e.target.value)) {
+        location.hash = `#/today?date=${e.target.value}`;
+      }
+    },
+  });
+  const shortDate = dates.fromKey(date).toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+  return el(
+    'header',
+    { class: 'page-header' },
+    el(
+      'div',
+      { class: 'title-row' },
+      el('h1', null, isToday ? 'Today' : dates.labelForKey(date, today)),
+      el(
+        'div',
+        { class: 'date-picker' },
+        el('span', { class: 'header-date' }, isToday ? shortDate : 'Change'),
+        picker,
+      ),
+    ),
+    isToday
+      ? null
+      : el('a', { class: 'link small', href: '#/today' }, 'Back to today'),
+  );
+}
+
+function svg(tag, attrs) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+  return node;
+}
+
+function ring({ totals, unknown }, goals) {
+  const eaten = totals.calories;
+  const goal = goals.calories;
+  const R = 104;
+  const C = 2 * Math.PI * R;
+  const pct = goal ? Math.min(1, eaten / goal) : 0;
+  const over = goal ? eaten > goal : false;
+  const gauge = svg('svg', {
+    viewBox: '0 0 240 240',
+    class: 'ring-svg',
+    'aria-hidden': 'true',
+  });
+  gauge.append(
+    svg('circle', { cx: 120, cy: 120, r: R, class: 'ring-track' }),
+    svg('circle', {
+      cx: 120,
+      cy: 120,
+      r: R,
+      class: over ? 'ring-fill over' : 'ring-fill',
+      'stroke-dasharray': `${(C * pct).toFixed(1)} ${C.toFixed(1)}`,
+      transform: 'rotate(-90 120 120)',
+    }),
+  );
+  let big;
+  let label;
+  let sub;
+  if (!goal) {
+    big = ui.fmtKcal(eaten);
+    label = 'calories eaten';
+    sub = el('a', { class: 'link small', href: '#/goals' }, 'Set a goal');
+  } else {
+    big = ui.fmtKcal(Math.abs(goal - eaten));
+    label = over ? 'calories over' : 'calories left';
+    sub = `${ui.fmtKcal(eaten)} of ${ui.fmtKcal(goal)}`;
+  }
+  return el(
+    'section',
+    { class: 'ring', 'aria-label': 'Calories' },
+    el(
+      'div',
+      { class: 'ring-box' },
+      gauge,
+      el(
+        'div',
+        { class: 'ring-center' },
+        el('p', { class: over ? 'ring-number over' : 'ring-number' }, big),
+        el('p', { class: 'ring-label' }, label),
+        el('p', { class: 'ring-sub' }, sub),
+      ),
+    ),
+    unknown.calories
+      ? el(
+          'p',
+          { class: 'hint center' },
+          `${unknown.calories} item${unknown.calories > 1 ? 's' : ''} ` +
+            'with unknown calories not counted',
+        )
+      : null,
+  );
+}
+
+function macros({ totals, unknown }, goals, count) {
+  const rows = [
+    ['protein', 'Protein'],
+    ['carbs', 'Carbs'],
+    ['fat', 'Fat'],
+  ];
+  return el(
+    'section',
+    { class: 'macro-row', 'aria-label': 'Macros' },
+    rows.map(([key, label]) =>
+      el(
+        'div',
+        { class: 'macro' },
+        el('span', { class: 'macro-name' }, label),
+        ui.progressBar(totals[key], goals[key]),
+        el(
+          'span',
+          { class: 'macro-value' },
+          // Unknown for every entry: show a dash, not a misleading 0.
+          count && unknown[key] === count ? '–' : ui.fmtGrams(totals[key]),
+          goals[key] ? ` / ${goals[key]}` : '',
+          ' g',
+          unknown[key] && unknown[key] < count
+            ? el('span', { class: 'unknown-mark' }, ' +?')
+            : null,
+        ),
+      ),
+    ),
+  );
+}
 
 /**
- * Build the water card. It refreshes itself in place after changes.
+ * Build the water row. + adds the usual amount with Undo; tapping the row
+ * opens a sheet with other amounts and undo.
  *
  * @param date - The day shown.
  * @param goalMl - Daily goal in millilitres, or null.
  * @param unit - 'oz' or 'ml'.
- * @returns The card.
+ * @returns The row element.
  */
-async function waterCard(date, goalMl, unit) {
-  const card = el('section', { class: 'card water', 'aria-label': 'Water' });
+async function waterRow(date, goalMl, unit) {
+  const row = el('section', { class: 'water-row', 'aria-label': 'Water' });
   const label = unit === 'oz' ? 'fl oz' : 'ml';
   const show = (ml) => ui.fmtNumber(units.fromMl(ml, unit), 0);
+  const summary = (ml) =>
+    `${show(ml)}${goalMl ? ` of ${show(goalMl)}` : ''} ${label}`;
+  let total = 0;
 
   const add = async (amount) => {
     const record = {
@@ -104,7 +245,7 @@ async function waterCard(date, goalMl, unit) {
     };
     await db.putOne('water', record);
     await refresh();
-    ui.toast(`Added ${amount} ${label}`, {
+    ui.toast(`Added ${amount} ${label} of water`, {
       actionLabel: 'Undo',
       onAction: async () => {
         await db.deleteOne('water', record.id);
@@ -122,266 +263,134 @@ async function waterCard(date, goalMl, unit) {
     ui.toast(`Removed ${show(last.ml)} ${label}`);
   };
 
-  const refresh = async () => {
-    const records = await db.getByDate('water', date);
-    const total = stats.totalWater(records);
-    ui.replace(
-      card,
-      el(
-        'div',
-        { class: 'macro-head' },
-        el('span', { class: 'macro-name' }, ui.icon('water'), 'Water'),
-        el(
-          'span',
-          { class: 'macro-value' },
-          `${show(total)}${goalMl ? ` / ${show(goalMl)}` : ''} ${label}`,
-        ),
-      ),
-      ui.progressBar(total, goalMl),
+  const openWaterSheet = () => {
+    const figure = el('p', { class: 'sheet-figure' }, summary(total));
+    const after = (fn) => async () => {
+      await fn();
+      figure.textContent = summary(total);
+    };
+    ui.openSheet('Water', [
+      figure,
       el(
         'div',
         { class: 'water-buttons' },
-        WATER_STEPS[unit].map((amount) =>
+        WATER_STEPS[unit].map((n) =>
           el(
             'button',
             {
               type: 'button',
               class: 'button secondary',
-              'aria-label': `Add ${amount} ${label}`,
-              onclick: () => add(amount),
+              onclick: after(() => add(n)),
             },
-            `+${amount}`,
+            `+${n} ${label}`,
           ),
         ),
-        el(
-          'button',
-          {
-            type: 'button',
-            class: 'button secondary',
-            disabled: records.length === 0,
-            'aria-label': 'Undo last water entry',
-            onclick: undoLast,
-          },
-          'Undo',
-        ),
+      ),
+      el(
+        'button',
+        { type: 'button', class: 'button secondary', onclick: after(undoLast) },
+        'Undo last',
       ),
       goalMl
         ? null
         : el('a', { class: 'link', href: '#/goals' }, 'Set a water goal'),
+    ]);
+  };
+
+  const refresh = async () => {
+    total = stats.totalWater(await db.getByDate('water', date));
+    ui.replace(
+      row,
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'water-main',
+          onclick: openWaterSheet,
+        },
+        el('strong', null, 'Water'),
+        el('span', { class: 'water-amount' }, ` ${summary(total)}`),
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'plus-button',
+          'aria-label': `Add ${WATER_STEPS[unit][0]} ${label} of water`,
+          onclick: () => add(WATER_STEPS[unit][0]),
+        },
+        ui.icon('plus'),
+      ),
     );
   };
   await refresh();
-  return card;
+  return row;
 }
 
-function dateHeader(date, today) {
-  const picker = el('input', {
-    type: 'date',
-    class: 'date-overlay',
-    value: date,
-    'aria-label': 'Choose date',
-    onchange: (e) => {
-      if (dates.isValidKey(e.target.value)) {
-        location.hash = `#/today?date=${e.target.value}`;
-      }
-    },
-  });
+function mealList(entries, date) {
   return el(
-    'header',
-    { class: 'page-header date-header' },
-    el(
-      'a',
-      {
-        class: 'icon-button',
-        href: `#/today?date=${dates.addDays(date, -1)}`,
-        'aria-label': 'Previous day',
-      },
-      ui.icon('back'),
-    ),
-    el(
-      'div',
-      { class: 'date-title' },
-      el('h1', null, dates.labelForKey(date, today)),
-      picker,
-    ),
-    el(
-      'a',
-      {
-        class: 'icon-button',
-        href: `#/today?date=${dates.addDays(date, 1)}`,
-        'aria-label': 'Next day',
-      },
-      ui.icon('next'),
-    ),
-  );
-}
-
-function backToToday(date, today) {
-  if (date === today) return null;
-  return el(
-    'p',
-    { class: 'center' },
-    el('a', { class: 'chip', href: '#/today' }, 'Back to today'),
-  );
-}
-
-function caloriesCard({ totals, unknown }, goals) {
-  const eaten = totals.calories;
-  const goal = goals.calories;
-  const remaining = goal ? goal - eaten : null;
-  const over = remaining !== null && remaining < 0;
-  return el(
-    'section',
-    { class: 'card hero', 'aria-label': 'Calories' },
-    goal
-      ? [
-          el(
-            'p',
-            { class: over ? 'hero-number over' : 'hero-number' },
-            ui.fmtKcal(Math.abs(remaining)),
-          ),
-          el(
-            'p',
-            { class: 'hero-label' },
-            over ? 'kcal over' : 'kcal remaining',
-          ),
-          ui.progressBar(eaten, goal),
-          el(
-            'p',
-            { class: 'hero-sub' },
-            `${ui.fmtKcal(eaten)} eaten · ${ui.fmtKcal(goal)} goal`,
-          ),
-        ]
-      : [
-          el('p', { class: 'hero-number' }, ui.fmtKcal(eaten)),
-          el('p', { class: 'hero-label' }, 'kcal eaten'),
-          el('a', { class: 'link', href: '#/goals' }, 'Set a calorie goal'),
-        ],
-    unknown.calories
-      ? el(
-          'p',
-          { class: 'hint' },
-          `${unknown.calories} item${unknown.calories > 1 ? 's' : ''} ` +
-            'with unknown calories not counted',
-        )
-      : null,
-  );
-}
-
-function macrosCard({ totals, unknown }, goals) {
-  const rows = [
-    ['protein', 'Protein'],
-    ['carbs', 'Carbs'],
-    ['fat', 'Fat'],
-  ];
-  return el(
-    'section',
-    { class: 'card macros', 'aria-label': 'Macros' },
-    rows.map(([key, label]) =>
-      el(
-        'div',
-        { class: 'macro' },
-        el(
-          'div',
-          { class: 'macro-head' },
-          el('span', { class: 'macro-name' }, label),
-          el(
-            'span',
-            { class: 'macro-value' },
-            ui.fmtGrams(totals[key]),
-            goals[key] ? ` / ${goals[key]}` : '',
-            ' g',
-            unknown[key] ? el('span', { class: 'unknown-mark' }, ' +?') : null,
-          ),
-        ),
-        ui.progressBar(totals[key], goals[key]),
-      ),
-    ),
-  );
-}
-
-function mealsList(entries, date) {
-  return el(
-    'div',
-    { class: 'meals' },
+    'ul',
+    { class: 'meal-list', 'aria-label': 'Meals' },
     draft.MEALS.map(([meal, label]) => {
       const items = entries.filter((e) => e.meal === meal);
       const { totals, unknown } = nutrition.sumNutrients(
         items.map((e) => e.nutrients),
       );
+      let value = 'Not logged';
+      if (items.length) {
+        value =
+          unknown.calories === items.length
+            ? '?'
+            : `${ui.fmtKcal(totals.calories)}${unknown.calories ? '+' : ''}`;
+      }
       return el(
-        'section',
-        { class: 'card meal', 'aria-label': label },
+        'li',
+        null,
         el(
-          'div',
-          { class: 'meal-head' },
-          el('h2', null, label),
+          'a',
+          { class: 'meal-row', href: `#/meal/${meal}?date=${date}` },
+          el('span', null, label),
           el(
             'span',
-            { class: 'meal-kcal' },
-            mealKcalText(items.length, totals.calories, unknown.calories),
-          ),
-          el(
-            'a',
-            {
-              class: 'icon-button accent',
-              href: `#/add?date=${date}&meal=${meal}`,
-              'aria-label': `Add to ${label}`,
-            },
-            ui.icon('plus'),
+            { class: items.length ? 'meal-kcal' : 'meal-empty' },
+            value,
+            items.length ? el('span', { class: 'sr-only' }, ' calories') : null,
           ),
         ),
-        items.length
-          ? el('ul', { class: 'entry-list' }, items.map(entryRow))
-          : null,
       );
     }),
   );
 }
 
-function mealKcalText(count, kcal, unknownCount) {
-  if (count === 0) return '';
-  if (unknownCount === count) return '? kcal';
-  return `${ui.fmtKcal(kcal)}${unknownCount ? '+' : ''} kcal`;
-}
-
-function entryRow(entry) {
-  const n = entry.nutrients;
-  const grams = nutrition.gramsFor(entry.food, entry.amount);
-  const amountText =
-    entry.amount.unit === 'g'
-      ? `${ui.fmtNumber(entry.amount.value)} g`
-      : `${ui.fmtNumber(entry.amount.value, 2)} serving` +
-        `${entry.amount.value === 1 ? '' : 's'}` +
-        (grams ? ` (${Math.round(grams)} g)` : '');
-  return el(
-    'li',
-    null,
-    el(
-      'a',
-      { class: 'entry', href: `#/entry/${encodeURIComponent(entry.id)}` },
-      el(
-        'div',
-        { class: 'entry-main' },
-        el('span', { class: 'entry-name' }, entry.name),
-        el(
-          'span',
-          { class: 'entry-meta' },
-          amountText,
-          entry.estimate ? ' · estimate' : '',
-        ),
-      ),
-      el(
-        'div',
-        { class: 'entry-nums' },
-        el('span', { class: 'entry-kcal' }, ui.fmtKcal(n.calories)),
-        el(
-          'span',
-          { class: 'entry-macros' },
-          `P ${ui.fmtGrams(n.protein)} · C ${ui.fmtGrams(n.carbs)} · ` +
-            `F ${ui.fmtGrams(n.fat)}`,
-        ),
-      ),
-    ),
-  );
+/**
+ * Change day with a horizontal swipe on the dashboard.
+ *
+ * @param root - The page element.
+ * @param date - The day shown.
+ * @returns A function that removes the listeners.
+ */
+function enableSwipe(root, date) {
+  let start = null;
+  const onStart = (e) => {
+    start =
+      e.touches.length === 1
+        ? { x: e.touches[0].clientX, y: e.touches[0].clientY }
+        : null;
+  };
+  const onEnd = (e) => {
+    if (!start) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    start = null;
+    // Mostly horizontal and long enough, so scrolling isn't mistaken.
+    if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 2) return;
+    location.hash = `#/today?date=${dates.addDays(date, dx < 0 ? 1 : -1)}`;
+  };
+  root.addEventListener('touchstart', onStart, { passive: true });
+  root.addEventListener('touchend', onEnd, { passive: true });
+  return () => {
+    root.removeEventListener('touchstart', onStart);
+    root.removeEventListener('touchend', onEnd);
+  };
 }

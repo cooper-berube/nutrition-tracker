@@ -9,8 +9,12 @@ in your phone's browser storage (IndexedDB) and nowhere else.
   Google Gemini), a barcode scan (Open Food Facts), a food search (USDA
   FoodData Central) or manual entry. Every method opens an editable review
   screen, and nothing is saved until you confirm.
-- **Today**: calories remaining, protein/carbs/fat bars, water, and food by
-  meal. View, edit or delete entries on any day.
+- **Today**: calories remaining, protein/carbs/fat bars, water, and calories
+  by meal. Tap a meal to see, edit or delete its foods. Tap the date to pick
+  a day, or swipe left and right.
+- **Add food**: take a photo, scan a barcode, or type in the search box.
+  Typing shows food-database matches plus an option to have the AI estimate
+  a whole meal from your description.
 - **Trends**: weight, calories and macros over 7, 30 or 90 days.
 - **Goals**: enter your own, or start from a Mifflin-St Jeor estimate.
 - **Backup**: export and import a JSON file. API keys are never included.

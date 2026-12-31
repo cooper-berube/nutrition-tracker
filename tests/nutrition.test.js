@@ -198,3 +198,24 @@ test('roundNutrients rounds to one decimal and keeps null', () => {
     { calories: 123.5, protein: 0, carbs: null, fat: 2 },
   );
 });
+
+test('stepAmount snaps to a sensible grid', () => {
+  const g = (value) => ({ value, unit: 'g' });
+  assert.deepEqual(n.stepAmount(g(150), 1), g(160));
+  assert.deepEqual(n.stepAmount(g(150), -1), g(140));
+  assert.deepEqual(n.stepAmount(g(147), 1), g(150));
+  assert.deepEqual(n.stepAmount(g(147), -1), g(140));
+  assert.deepEqual(n.stepAmount(g(45), 1), g(50));
+  assert.deepEqual(n.stepAmount(g(50), -1), g(45));
+  assert.deepEqual(n.stepAmount(g(300), -1), g(290));
+  assert.deepEqual(n.stepAmount(g(300), 1), g(325));
+  // Never reaches zero.
+  assert.deepEqual(n.stepAmount(g(5), -1), g(5));
+  assert.deepEqual(n.stepAmount(g(3), -1), g(3));
+  const s = (value) => ({ value, unit: 'serving' });
+  assert.deepEqual(n.stepAmount(s(1), 1), s(1.25));
+  assert.deepEqual(n.stepAmount(s(1.25), 1), s(1.5));
+  assert.deepEqual(n.stepAmount(s(1), -1), s(0.75));
+  assert.deepEqual(n.stepAmount(s(0.25), -1), s(0.25));
+  assert.deepEqual(n.stepAmount(s(1.5), -1), s(1));
+});

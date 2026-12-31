@@ -90,7 +90,7 @@ export async function render(root, { params }) {
             meal,
             items: [draft.makeItem({ source: 'manual', ...fields })],
           });
-          location.hash = '#/review';
+          location.hash = '#/review?edit=0';
         },
       },
       'Enter manually',
@@ -237,7 +237,9 @@ export async function render(root, { params }) {
 
   ui.mount(
     root,
-    ui.pageHeader('Scan barcode', { back }),
+    ui.pageHeader('Scan a barcode', {
+      action: ui.headerAction('Cancel', back),
+    }),
     viewfinder,
     status,
     resultBox,

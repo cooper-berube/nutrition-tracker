@@ -6,7 +6,7 @@
  * tests/sw.test.js fails if either is out of date.
  */
 
-const VERSION = '44b9cdea2848';
+const VERSION = '8d23841ad901';
 const CACHE = `macros-${VERSION}`;
 
 const ASSETS = [
@@ -37,9 +37,11 @@ const ASSETS = [
   './js/scanner.js',
   './js/ui/charts.js',
   './js/ui/components.js',
+  './js/ui/photo.js',
   './js/views/add.js',
   './js/views/ai.js',
   './js/views/goals.js',
+  './js/views/meal.js',
   './js/views/review.js',
   './js/views/scan.js',
   './js/views/search.js',

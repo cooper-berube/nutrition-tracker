@@ -216,6 +216,44 @@ export function convertAmount(food, amount, unit) {
 }
 
 /**
+ * Choose the stepper increment for an amount.
+ *
+ * @param amount - `{ value, unit }`.
+ * @returns Grams: 5 below 50 g, 10 below 300 g, else 25. Servings: 0.25
+ *     at or below 1 serving, else 0.5.
+ */
+export function stepSize(amount) {
+  const v = toNutrientValue(amount.value) ?? 0;
+  if (amount.unit === 'g') return v < 50 ? 5 : v < 300 ? 10 : 25;
+  return v <= 1 ? 0.25 : 0.5;
+}
+
+/**
+ * Step an amount up or down, snapping to the step grid.
+ *
+ * 147 g steps up to 150 g, not 157 g. Never steps to zero or below.
+ *
+ * @param amount - `{ value, unit }`.
+ * @param direction - 1 for up, -1 for down.
+ * @returns The new amount, or the same amount if it can't go lower.
+ */
+export function stepAmount(amount, direction) {
+  const eps = 1e-9;
+  const v = toNutrientValue(amount.value) ?? 0;
+  // Going down uses the step of the band just below, so 300 g -> 290 g.
+  const step = stepSize(
+    direction > 0 ? amount : { ...amount, value: Math.max(0, v - eps) },
+  );
+  const next =
+    direction > 0
+      ? Math.floor(v / step + eps) * step + step
+      : Math.ceil(v / step - eps) * step - step;
+  const value = roundTo(next, 4);
+  if (value <= 0) return amount;
+  return { ...amount, value };
+}
+
+/**
  * Return a copy of a food changed so one nutrient has a value at an amount.
  *
  * This lets a user correct the calories they actually ate; the food's basis

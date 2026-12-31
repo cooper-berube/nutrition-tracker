@@ -8,6 +8,7 @@
 import * as nutrition from './lib/nutrition.js';
 
 let current = null;
+let pendingPhoto = null;
 
 /** Display names for entry sources. */
 export const SOURCE_LABELS = {
@@ -85,13 +86,38 @@ export function makeItem({
 /**
  * Start a new draft and make it current.
  *
- * @param fields - `{ date, meal, items, mode, entry }`. Mode 'edit' edits an
- *     existing entry.
+ * @param fields - `{ date, meal, items, mode, entry, photo }`. Mode 'edit'
+ *     edits an existing entry; photo is a resized meal photo to show.
  * @returns The draft.
  */
-export function setDraft({ date, meal, items, mode = 'new', entry = null }) {
-  current = { date, meal, items, mode, entry };
+export function setDraft({
+  date,
+  meal,
+  items,
+  mode = 'new',
+  entry = null,
+  photo = null,
+}) {
+  current = { date, meal, items, mode, entry, photo };
   return current;
+}
+
+/**
+ * Hold a resized photo for the AI screen to analyse.
+ *
+ * @param photo - From image.resizeToJpeg, or null to clear.
+ */
+export function setPendingPhoto(photo) {
+  pendingPhoto = photo;
+}
+
+/**
+ * Return the photo waiting to be analysed.
+ *
+ * @returns The photo, or null.
+ */
+export function getPendingPhoto() {
+  return pendingPhoto;
 }
 
 /**

@@ -1,70 +1,14 @@
-/** Add screen: choose the meal and a logging method. */
+/** Add food screen: meal choice, photo, barcode, search or describe. */
 
 import * as draft from '../draft.js';
 import * as dates from '../lib/dates.js';
 import * as ui from '../ui/components.js';
+import * as photo from '../ui/photo.js';
 
 const { el } = ui;
 
 /** The tab this view belongs to. */
 export const tab = 'today';
-
-/**
- * Logging methods. Each `start` either navigates to its own screen or
- * builds a draft and opens review.
- */
-const METHODS = [
-  {
-    id: 'photo',
-    icon: 'camera',
-    title: 'Meal photo',
-    detail: 'AI estimate from a picture of your food',
-    start: ({ date, meal }) => {
-      location.hash = `#/ai?mode=photo&date=${date}&meal=${meal}`;
-    },
-  },
-  {
-    id: 'text',
-    icon: 'text',
-    title: 'Describe a meal',
-    detail: 'AI estimate from a few words, like “two eggs and toast”',
-    start: ({ date, meal }) => {
-      location.hash = `#/ai?mode=text&date=${date}&meal=${meal}`;
-    },
-  },
-  {
-    id: 'barcode',
-    icon: 'barcode',
-    title: 'Scan barcode',
-    detail: 'Look up a packaged food in Open Food Facts',
-    start: ({ date, meal }) => {
-      location.hash = `#/scan?date=${date}&meal=${meal}`;
-    },
-  },
-  {
-    id: 'search',
-    icon: 'search',
-    title: 'Search foods',
-    detail: 'Search USDA FoodData Central',
-    start: ({ date, meal }) => {
-      location.hash = `#/search?date=${date}&meal=${meal}`;
-    },
-  },
-  {
-    id: 'manual',
-    icon: 'edit',
-    title: 'Manual entry',
-    detail: 'Type the name, calories and macros yourself',
-    start: ({ date, meal }) => {
-      draft.setDraft({
-        date,
-        meal,
-        items: [draft.makeItem({ source: 'manual' })],
-      });
-      location.hash = '#/review';
-    },
-  },
-];
 
 /**
  * Render the add screen.
@@ -77,42 +21,106 @@ export async function render(root, { params }) {
     ? params.get('date')
     : dates.todayKey();
   const state = {
-    date,
     meal: draft.isMeal(params.get('meal'))
       ? params.get('meal')
       : draft.mealForTime(),
   };
+  const query = () => `date=${date}&meal=${state.meal}`;
+  const status = el('div', { 'aria-live': 'polite' });
+  const cardText = el(
+    'span',
+    { class: 'photo-card-detail' },
+    'Get an estimate of your meal',
+  );
+
+  const picker = photo.photoPicker(
+    (p) => {
+      draft.setPendingPhoto(p);
+      location.hash = `#/ai?mode=photo&${query()}`;
+    },
+    (message) => status.replaceChildren(ui.notice(message, 'error')),
+    (busy) => {
+      photoCard.disabled = busy;
+      cardText.textContent = busy
+        ? 'Preparing photo…'
+        : 'Get an estimate of your meal';
+    },
+  );
+
+  const photoCard = el(
+    'button',
+    { type: 'button', class: 'photo-card', onclick: picker.open },
+    ui.icon('camera'),
+    el('span', { class: 'photo-card-title' }, 'Take a photo'),
+    cardText,
+  );
+
+  const searchInput = el('input', {
+    type: 'search',
+    class: 'input',
+    enterkeyhint: 'search',
+    autocomplete: 'off',
+    placeholder: 'Two eggs and toast',
+    'aria-label': 'Search or describe it',
+  });
+
   ui.mount(
     root,
-    ui.pageHeader('Add food', { back: `#/today?date=${date}` }),
-    el('p', { class: 'subtle center' }, dates.labelForKey(date)),
+    ui.pageHeader('Add food', {
+      action: ui.headerAction('Cancel', `#/today?date=${date}`),
+    }),
+    date === dates.todayKey()
+      ? null
+      : el('p', { class: 'subtle' }, `For ${dates.labelForKey(date)}`),
     ui.segmented('meal', draft.MEALS, state.meal, (meal) => {
       state.meal = meal;
     }),
+    photoCard,
+    picker.input,
+    status,
     el(
-      'ul',
-      { class: 'method-list' },
-      METHODS.map((m) =>
-        el(
-          'li',
-          null,
-          el(
-            'button',
-            {
-              type: 'button',
-              class: 'method',
-              onclick: () => m.start({ ...state }),
-            },
-            el('span', { class: 'method-icon' }, ui.icon(m.icon)),
-            el(
-              'span',
-              { class: 'method-text' },
-              el('span', { class: 'method-title' }, m.title),
-              el('span', { class: 'method-detail' }, m.detail),
-            ),
-          ),
-        ),
-      ),
+      'button',
+      {
+        type: 'button',
+        class: 'button secondary big',
+        onclick: () => {
+          location.hash = `#/scan?${query()}`;
+        },
+      },
+      ui.icon('barcode'),
+      'Scan a barcode',
+    ),
+    el(
+      'form',
+      {
+        class: 'field',
+        role: 'search',
+        onsubmit: (e) => {
+          e.preventDefault();
+          const q = searchInput.value.trim();
+          if (!q) return;
+          searchInput.blur();
+          location.hash = `#/search?${query()}&q=${encodeURIComponent(q)}`;
+        },
+      },
+      el('label', { for: 'add-search' }, 'Search or describe it'),
+      Object.assign(searchInput, { id: 'add-search' }),
+    ),
+    el(
+      'button',
+      {
+        type: 'button',
+        class: 'link center-link',
+        onclick: () => {
+          draft.setDraft({
+            date,
+            meal: state.meal,
+            items: [draft.makeItem({ source: 'manual' })],
+          });
+          location.hash = '#/review?edit=0';
+        },
+      },
+      'Enter numbers myself',
     ),
   );
 }

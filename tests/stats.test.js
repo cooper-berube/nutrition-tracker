@@ -61,3 +61,24 @@ test('niceScale picks round ticks', () => {
   const flat = stats.niceScale(80, 80, 4);
   assert.ok(flat.min < 80 && flat.max > 80);
 });
+
+test('dailyTotals reports a nutrient as null when every entry lacks it', () => {
+  const keys = ['2026-12-28'];
+  const entries = [
+    {
+      date: '2026-12-28',
+      nutrients: { calories: null, protein: 20, carbs: null, fat: null },
+    },
+    {
+      date: '2026-12-28',
+      nutrients: { calories: null, protein: null, carbs: 30, fat: null },
+    },
+  ];
+  const [day] = stats.dailyTotals(entries, keys);
+  assert.equal(day.totals.calories, null);
+  assert.equal(day.totals.fat, null);
+  // Partly known stays a sum of what is known; unknown counts flag it.
+  assert.equal(day.totals.protein, 20);
+  assert.equal(day.totals.carbs, 30);
+  assert.equal(day.unknown.carbs, 1);
+});

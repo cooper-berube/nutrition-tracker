@@ -10,15 +10,18 @@ import * as ui from './components.js';
 const { el } = ui;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const W = 360;
-const H = 190;
-const M = { top: 12, right: 10, bottom: 24, left: 42 };
+const MARGIN = { top: 12, right: 10, bottom: 24, left: 42 };
+/** Margins when y labels sit inside the plot or are hidden. */
+const MARGIN_INSIDE = { top: 12, right: 2, bottom: 24, left: 2 };
 
 /** Validated categorical colors, in fixed order (see README). */
 export const SERIES_COLORS = ['#257de0', '#f47230', '#00b894'];
 
 function svg(tag, attrs = {}) {
   const node = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v !== null && v !== undefined) node.setAttribute(k, String(v));
+  }
   return node;
 }
 
@@ -52,6 +55,17 @@ function barPath(x, y, w, h) {
  * @param opts.connectGaps - Join line points across days with no data.
  * @param opts.summary - Text shown in the readout when nothing is tapped.
  * @param opts.empty - Message when there is no data at all.
+ * @param opts.header - Element shown above the chart in place of the title.
+ * @param opts.plain - Drop the card background and padding.
+ * @param opts.yLabels - 'left' (default), 'inside' (top value only, above
+ *     its grid line) or 'none'.
+ * @param opts.grid - Draw horizontal grid lines.
+ * @param opts.height - Chart height in viewBox units (width is 360).
+ * @param opts.dayLabels - 'ends' (first, middle, last), 'all' (weekday
+ *     under every day; use for 7 days) or 'none'.
+ * @param opts.pendingIndex - Index of a bar drawn grey, e.g. today.
+ * @param opts.dots - 'all' (up to 31 points) or 'last' with a value label.
+ * @param opts.goalLabel - Text by the goal line, or null for none.
  * @returns The figure element.
  */
 export function chart(opts) {
@@ -66,13 +80,27 @@ export function chart(opts) {
     connectGaps = false,
     summary = '',
     empty = 'No data in this range yet.',
+    header = null,
+    plain = false,
+    yLabels = 'left',
+    grid = true,
+    height = 190,
+    dayLabels = 'ends',
+    pendingIndex = null,
+    dots = 'all',
+    goalLabel = 'Goal',
   } = opts;
+  const H = height;
+  const M = {
+    ...(yLabels === 'left' ? MARGIN : MARGIN_INSIDE),
+    ...(dayLabels === 'none' ? { bottom: 22 } : {}),
+  };
 
   const all = series.flatMap((s) => s.values).filter((v) => v !== null);
   const figure = el(
     'figure',
-    { class: 'chart card-white' },
-    el('figcaption', { class: 'chart-title' }, title),
+    { class: plain ? 'chart plain' : 'chart card-white' },
+    el('figcaption', { class: 'chart-title' }, header ?? title),
   );
   if (all.length === 0) {
     figure.append(el('p', { class: 'subtle chart-empty' }, empty));
@@ -98,32 +126,61 @@ export function chart(opts) {
   });
 
   // Grid and y labels: recessive.
+  const topTick = scale.ticks.at(-1);
   for (const t of scale.ticks) {
     const y = yAt(t);
-    root.append(
-      svg('line', { x1: M.left, x2: W - M.right, y1: y, y2: y, class: 'grid' }),
-      text(M.left - 6, y + 4, format(t, true), {
-        class: 'axis',
-        'text-anchor': 'end',
-      }),
-    );
+    if (grid) {
+      root.append(
+        svg('line', {
+          x1: M.left,
+          x2: W - M.right,
+          y1: y,
+          y2: y,
+          class: 'grid',
+        }),
+      );
+    }
+    if (yLabels === 'left') {
+      root.append(
+        text(M.left - 6, y + 4, format(t, true), {
+          class: 'axis',
+          'text-anchor': 'end',
+        }),
+      );
+    } else if (yLabels === 'inside' && t === topTick) {
+      root.append(
+        text(M.left + 4, y - 4, format(t, true), { class: 'axis halo' }),
+      );
+    }
   }
-  // X labels: first, middle and last day.
-  const labelIdx = n <= 2 ? [0, n - 1] : [0, Math.floor((n - 1) / 2), n - 1];
-  for (const i of new Set(labelIdx)) {
-    const anchor = i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle';
-    const x = i === 0 ? M.left : i === n - 1 ? W - M.right : xAt(i);
-    root.append(
-      text(x, H - 6, dates.shortLabel(keys[i]), {
-        class: 'axis',
-        'text-anchor': anchor,
-      }),
-    );
+  if (dayLabels === 'all') {
+    keys.forEach((key, i) => {
+      const day = dates.fromKey(key).toLocaleDateString(undefined, {
+        weekday: 'short',
+      });
+      root.append(
+        text(xAt(i), H - 6, day, { class: 'axis', 'text-anchor': 'middle' }),
+      );
+    });
+  } else if (dayLabels === 'ends') {
+    // First, middle and last day.
+    const idx = n <= 2 ? [0, n - 1] : [0, Math.floor((n - 1) / 2), n - 1];
+    for (const i of new Set(idx)) {
+      const anchor = i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle';
+      const x = i === 0 ? M.left : i === n - 1 ? W - M.right : xAt(i);
+      root.append(
+        text(x, H - 6, dates.shortLabel(keys[i]), {
+          class: 'axis',
+          'text-anchor': anchor,
+        }),
+      );
+    }
   }
 
   if (type === 'bar') {
     const s = series[0];
-    const bw = Math.max(1, slot - 2);
+    // Wide slots get breathing room; narrow ones keep a 2px gap.
+    const bw = Math.max(1, slot > 30 ? slot * 0.74 : slot - 2);
     s.values.forEach((v, i) => {
       if (v === null) return;
       const y = yAt(v);
@@ -131,6 +188,7 @@ export function chart(opts) {
         svg('path', {
           d: barPath(xAt(i) - bw / 2, y, bw, M.top + ph - y),
           fill: s.color,
+          class: i === pendingIndex ? 'bar-pending' : null,
         }),
       );
     });
@@ -148,7 +206,25 @@ export function chart(opts) {
       });
       root.append(svg('path', { d, class: 'series-line', stroke: s.color }));
       const known = s.values.filter((v) => v !== null).length;
-      if (known <= 31) {
+      if (dots === 'last') {
+        const i = s.values.findLastIndex((v) => v !== null);
+        const x = xAt(i);
+        const y = yAt(s.values[i]);
+        // Below the dot when there are no dates there, else to its left.
+        const below = dayLabels === 'none';
+        root.append(
+          svg('circle', { cx: x, cy: y, r: 5, class: 'series-dot end-dot' }),
+          text(
+            below ? Math.min(x, W - M.right) : x - 10,
+            below ? y + 20 : y + 4,
+            format(s.values[i], true),
+            {
+              class: 'axis end-label halo',
+              'text-anchor': below && x <= W - 40 ? 'middle' : 'end',
+            },
+          ),
+        );
+      } else if (known <= 31) {
         s.values.forEach((v, i) => {
           if (v === null) return;
           root.append(
@@ -176,8 +252,12 @@ export function chart(opts) {
         y2: y,
         class: 'goal-line',
       }),
-      text(M.left + 4, y - 4, 'Goal', { class: 'axis goal-label' }),
     );
+    if (goalLabel) {
+      root.append(
+        text(M.left + 4, y - 4, goalLabel, { class: 'axis goal-label' }),
+      );
+    }
   }
 
   // Tap / hover readout with a crosshair.

@@ -1,4 +1,4 @@
-/** Food search screen backed by USDA FoodData Central. */
+/** Search results: an AI estimate option plus USDA FoodData Central. */
 
 import * as db from '../db.js';
 import * as errors from '../api/errors.js';
@@ -16,7 +16,7 @@ export const tab = 'today';
  * Render the search screen.
  *
  * @param root - Container element.
- * @param route - `{ params }` with `date`, `meal` and optional `q`.
+ * @param route - `{ params }` with `date`, `meal` and `q`.
  */
 export async function render(root, { params }) {
   const date = dates.isValidKey(params.get('date'))
@@ -33,80 +33,37 @@ export async function render(root, { params }) {
     class: 'input',
     enterkeyhint: 'search',
     autocomplete: 'off',
-    autocapitalize: 'off',
-    placeholder: 'e.g. banana, greek yogurt',
-    'aria-label': 'Search foods',
+    placeholder: 'Two eggs and toast',
+    'aria-label': 'Search or describe it',
     value: params.get('q') ?? '',
   });
+  const aiRow = el('div');
   const results = el('div', { 'aria-live': 'polite' });
 
-  const manualButton = (label = 'Enter manually') =>
-    el(
-      'button',
-      {
-        type: 'button',
-        class: 'button secondary',
-        onclick: () => {
-          draft.setDraft({
-            date,
-            meal,
-            items: [
-              draft.makeItem({ source: 'manual', name: input.value.trim() }),
-            ],
-          });
-          location.hash = '#/review';
-        },
-      },
-      label,
-    );
-
-  const run = async () => {
-    const query = input.value.trim();
-    // Without a key, the notice at the top already explains what to do.
-    if (!query || !apiKey) return;
-    const id = ++state.requestId;
-    results.replaceChildren(
-      el('p', { class: 'subtle center' }, 'Searching…'),
-    );
-    try {
-      const foods = await usda.searchFoods(query, apiKey, state.filter);
-      if (id !== state.requestId) return;
-      results.replaceChildren(
-        foods.length
-          ? el('ul', { class: 'result-list' }, foods.map(resultRow))
-          : ui.notice(
-              `No matches for “${query}”. Try fewer words, or switch ` +
-                'between Generic and Branded.',
-              'info',
-              manualButton(),
+  const paintAiRow = (q) => {
+    ui.replace(
+      aiRow,
+      q
+        ? el(
+            'a',
+            {
+              class: 'ai-row',
+              href:
+                `#/ai?mode=text&date=${date}&meal=${meal}` +
+                `&q=${encodeURIComponent(q)}`,
+            },
+            el('span', { class: 'ai-row-title' }, `Estimate “${q}” with AI`),
+            el(
+              'span',
+              { class: 'ai-row-detail' },
+              'Best for meals with several foods',
             ),
-      );
-    } catch (err) {
-      if (id !== state.requestId) return;
-      const message =
-        err instanceof errors.ApiError ? err.message : 'Search failed.';
-      const needsKey =
-        err instanceof errors.ApiError &&
-        (err.kind === 'missing-key' || err.kind === 'invalid-key');
-      results.replaceChildren(
-        ui.notice(
-          message,
-          'error',
-          needsKey
-            ? el(
-                'a',
-                { class: 'button secondary', href: '#/settings' },
-                'Open Settings',
-              )
-            : null,
-          manualButton(),
-        ),
-      );
-    }
+          )
+        : null,
+    );
   };
 
   const resultRow = (item) => {
-    const v = item.food.values;
     const serving = item.food.servingGrams;
     return el(
       'li',
@@ -115,7 +72,7 @@ export async function render(root, { params }) {
         'button',
         {
           type: 'button',
-          class: 'result',
+          class: 'food-row',
           onclick: () => {
             draft.setDraft({
               date,
@@ -138,45 +95,90 @@ export async function render(root, { params }) {
         },
         el(
           'span',
-          { class: 'result-main' },
-          el('span', { class: 'result-name' }, item.name),
+          { class: 'food-main' },
+          el('span', { class: 'food-name' }, item.name),
           el(
             'span',
-            { class: 'result-meta' },
+            { class: 'food-meta' },
             [item.brand, item.dataType].filter(Boolean).join(' · '),
           ),
         ),
         el(
           'span',
-          { class: 'result-nums' },
-          el('span', { class: 'entry-kcal' }, `${ui.fmtKcal(v.calories)}`),
-          el('span', { class: 'result-meta' }, 'kcal/100 g'),
+          { class: 'food-kcal' },
+          ui.fmtKcal(item.food.values.calories),
+          el('span', { class: 'food-meta' }, ' cal/100 g'),
         ),
       ),
     );
   };
 
+  const run = async () => {
+    const query = input.value.trim();
+    paintAiRow(query);
+    if (!query) {
+      results.replaceChildren();
+      return;
+    }
+    if (!apiKey) {
+      ui.replace(
+        results,
+        el(
+          'p',
+          { class: 'hint' },
+          'To search the food database too, add a free USDA key in ',
+          el('a', { href: '#/settings' }, 'Settings'),
+          '.',
+        ),
+      );
+      return;
+    }
+    const id = ++state.requestId;
+    ui.replace(results, el('p', { class: 'subtle center' }, 'Searching…'));
+    try {
+      const foods = await usda.searchFoods(query, apiKey, state.filter);
+      if (id !== state.requestId) return;
+      ui.replace(
+        results,
+        foods.length
+          ? el('ul', { class: 'food-list' }, foods.map(resultRow))
+          : el(
+              'p',
+              { class: 'subtle' },
+              `No database matches for “${query}”. Try fewer words, ` +
+                'switch between Generic and Branded, or use the AI estimate.',
+            ),
+      );
+    } catch (err) {
+      if (id !== state.requestId) return;
+      const needsKey =
+        err instanceof errors.ApiError &&
+        (err.kind === 'missing-key' || err.kind === 'invalid-key');
+      ui.replace(
+        results,
+        ui.notice(
+          err instanceof errors.ApiError ? err.message : 'Search failed.',
+          'error',
+          needsKey
+            ? el(
+                'a',
+                { class: 'button secondary', href: '#/settings' },
+                'Open Settings',
+              )
+            : null,
+        ),
+      );
+    }
+  };
+
   ui.mount(
     root,
-    ui.pageHeader('Search foods', {
-      back: `#/add?date=${date}&meal=${meal}`,
+    ui.pageHeader('Search', {
+      action: ui.headerAction('Cancel', `#/add?date=${date}&meal=${meal}`),
     }),
-    apiKey
-      ? null
-      : ui.notice(
-          'Food search needs a free USDA FoodData Central API key.',
-          'warn',
-          el(
-            'a',
-            { class: 'button secondary', href: '#/settings' },
-            'Add key in Settings',
-          ),
-          manualButton('Enter manually instead'),
-        ),
     el(
       'form',
       {
-        class: 'inline-form',
         role: 'search',
         onsubmit: (e) => {
           e.preventDefault();
@@ -185,22 +187,23 @@ export async function render(root, { params }) {
         },
       },
       input,
-      el('button', { type: 'submit', class: 'button primary' }, 'Search'),
     ),
-    ui.segmented(
-      'filter',
-      [
-        ['generic', 'Generic'],
-        ['branded', 'Branded'],
-      ],
-      state.filter,
-      (value) => {
-        state.filter = value;
-        run();
-      },
-    ),
+    aiRow,
+    apiKey
+      ? ui.segmented(
+          'filter',
+          [
+            ['generic', 'Generic'],
+            ['branded', 'Branded'],
+          ],
+          state.filter,
+          (value) => {
+            state.filter = value;
+            run();
+          },
+        )
+      : null,
     results,
   );
-  if (input.value) run();
-  else setTimeout(() => input.focus(), 0);
+  run();
 }

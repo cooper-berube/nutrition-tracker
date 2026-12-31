@@ -215,26 +215,109 @@ export function segmented(name, options, selected, onChange) {
 }
 
 /**
- * Create a header bar with an optional back link and action.
+ * Create a large-title header with an optional back link and action.
  *
  * @param title - Title text.
- * @param options - `{ back, action }`: back is a hash; action an element.
+ * @param options - `{ back, backLabel, action }`: back is a hash shown as a
+ *     small link above the title; action is an element on the right.
  * @returns The header.
  */
-export function pageHeader(title, { back = null, action = null } = {}) {
+export function pageHeader(
+  title,
+  { back = null, backLabel = 'Back', action = null } = {},
+) {
   return el(
     'header',
     { class: 'page-header' },
     back
-      ? el(
-          'a',
-          { href: back, class: 'icon-button', 'aria-label': 'Back' },
-          icon('back'),
-        )
-      : el('span', { class: 'icon-spacer' }),
-    el('h1', null, title),
-    action ?? el('span', { class: 'icon-spacer' }),
+      ? el('a', { class: 'back-link', href: back }, icon('back'), backLabel)
+      : null,
+    el('div', { class: 'title-row' }, el('h1', null, title), action),
   );
+}
+
+/**
+ * Create a text link for a header action, such as Cancel.
+ *
+ * @param label - Link text.
+ * @param target - A hash to navigate to, or a click handler.
+ * @returns The link or button.
+ */
+export function headerAction(label, target) {
+  if (typeof target === 'function') {
+    return el(
+      'button',
+      { type: 'button', class: 'header-action', onclick: target },
+      label,
+    );
+  }
+  return el('a', { class: 'header-action', href: target }, label);
+}
+
+/**
+ * Open a bottom sheet with a title, content and a Done button.
+ *
+ * @param title - Sheet title.
+ * @param content - Element(s) to show.
+ * @param options - `{ onClose, doneLabel }`.
+ * @returns A function that closes the sheet.
+ */
+export function openSheet(title, content, options = {}) {
+  const { onClose = null, doneLabel = 'Done' } = options;
+  const opener = document.activeElement;
+  const behind = [
+    document.getElementById('view'),
+    document.querySelector('.tabbar'),
+  ];
+  const titleId = `sheet-title-${Date.now()}`;
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    for (const node of behind) node?.removeAttribute('inert');
+    overlay.remove();
+    if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    document.removeEventListener('keydown', onKey);
+    window.removeEventListener('hashchange', close);
+    onClose?.();
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape') close();
+  };
+  const overlay = el(
+    'div',
+    {
+      class: 'sheet-overlay',
+      onclick: (e) => {
+        if (e.target === overlay) close();
+      },
+    },
+    el(
+      'div',
+      {
+        class: 'sheet tall',
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-labelledby': titleId,
+        tabindex: '-1',
+      },
+      el(
+        'div',
+        { class: 'sheet-head' },
+        el('h2', { id: titleId }, title),
+        headerAction(doneLabel, close),
+      ),
+      el('div', { class: 'sheet-body' }, content),
+    ),
+  );
+  document.addEventListener('keydown', onKey);
+  // Leaving the screen (including the Back gesture) closes the sheet.
+  window.addEventListener('hashchange', close);
+  document.body.append(overlay);
+  // Keep keyboard and screen-reader focus inside the sheet while it's open.
+  for (const node of behind) node?.setAttribute('inert', '');
+  overlay.querySelector('.sheet').focus({ preventScroll: true });
+  return close;
 }
 
 let toastTimer = null;

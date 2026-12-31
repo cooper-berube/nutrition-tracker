@@ -62,7 +62,7 @@ export async function render(root) {
 
   ui.mount(
     root,
-    ui.pageHeader('Goals', { back: '#/settings' }),
+    ui.pageHeader('Goals', { back: '#/settings', backLabel: 'Settings' }),
     el(
       'section',
       { class: 'card' },

@@ -1,8 +1,9 @@
 /**
- * Review screen: edit draft items before saving, or edit a saved entry.
+ * Review screen ("Look right?"): check and adjust draft items before saving,
+ * or edit a saved entry.
  *
- * Routes: `#/review` shows the current draft; `#/entry/<id>` loads a saved
- * entry into a draft in edit mode.
+ * Routes: `#/review` shows the current draft (`?edit=0` opens the editor for
+ * the first item); `#/entry/<id>` loads a saved entry in edit mode.
  */
 
 import * as db from '../db.js';
@@ -10,6 +11,7 @@ import * as draft from '../draft.js';
 import * as dates from '../lib/dates.js';
 import * as nutrition from '../lib/nutrition.js';
 import * as ui from '../ui/components.js';
+import * as photo from '../ui/photo.js';
 
 const { el } = ui;
 
@@ -30,120 +32,180 @@ const NUTRIENT_FIELDS = [
  * Render the review screen.
  *
  * @param root - Container element.
- * @param route - `{ arg }`: an entry id when editing a saved entry.
+ * @param route - `{ arg, params }`: arg is an entry id when editing.
+ * @returns A cleanup function.
  */
-export async function render(root, { arg }) {
-  let d;
-  if (arg) {
-    const entry = await db.getOne('entries', arg);
-    if (!entry) {
-      ui.mount(
-        root,
-        ui.pageHeader('Entry', { back: '#/today' }),
-        ui.notice('This entry no longer exists.', 'warn'),
-      );
-      return;
-    }
-    d = draft.setDraft({
-      date: entry.date,
-      meal: entry.meal,
-      mode: 'edit',
-      entry,
-      items: [draft.makeItem({ ...entry })],
-    });
-  } else {
-    d = draft.getDraft();
-  }
-  if (!d || d.items.length === 0) {
-    location.replace('#/today');
-    return;
-  }
+export async function render(root, { arg, params }) {
+  const d = await loadDraft(root, arg);
+  if (!d) return undefined;
 
   const editing = d.mode === 'edit';
   const backHash = editing
-    ? `#/today?date=${d.date}`
+    ? `#/meal/${d.meal}?date=${d.date}`
     : `#/add?date=${d.date}&meal=${d.meal}`;
-  const list = el('div', { class: 'review-items' });
-  const totalsLine = el('p', { class: 'review-totals' });
-  const errorBox = el('div');
+  const summary = el('div', { class: 'summary' });
+  const list = el('ul', { class: 'review-list' });
+  const whenRow = el('div');
+  const errorBox = el('div', { 'aria-live': 'polite' });
+  const saveButton = el('button', { type: 'button', class: 'button primary' });
+  let photoUrl = null;
 
-  const refreshTotals = () => {
+  const isValidAmount = (a) => a.value > 0 && a.value <= MAX_AMOUNT;
+  const mealLabel = () =>
+    draft.MEALS.find(([key]) => key === d.meal)[1].toLowerCase();
+
+  const paintSummary = () => {
     const { totals, unknown } = nutrition.sumNutrients(
       d.items.map((i) => nutrition.nutrientsFor(i.food, i.amount)),
     );
-    const part = (key, unit) => {
-      if (unknown[key] === d.items.length) return `– ${unit}`;
-      const mark = unknown[key] ? '+?' : '';
-      const v =
-        key === 'calories' ? ui.fmtKcal(totals[key]) : ui.fmtGrams(totals[key]);
-      return `${v}${mark} ${unit}`;
-    };
-    totalsLine.textContent =
-      `Total ${part('calories', 'kcal')} · P ${part('protein', 'g')} · ` +
-      `C ${part('carbs', 'g')} · F ${part('fat', 'g')}`;
+    const n = d.items.length;
+    const part = (key, name) =>
+      unknown[key] === n
+        ? `${name} unknown`
+        : `${name} ${ui.fmtGrams(totals[key])}${unknown[key] ? '+' : ''} g`;
+    const anyEstimate = d.items.some((i) => i.estimate);
+    ui.replace(
+      summary,
+      el(
+        'p',
+        { class: 'summary-number' },
+        unknown.calories === n ? '?' : ui.fmtKcal(totals.calories),
+        unknown.calories && unknown.calories < n ? '+' : '',
+        el(
+          'span',
+          { class: 'summary-unit' },
+          anyEstimate ? ' calories, estimated' : ' calories',
+        ),
+      ),
+      el(
+        'p',
+        { class: 'subtle' },
+        [
+          part('protein', 'Protein'),
+          part('carbs', 'carbs'),
+          part('fat', 'fat'),
+        ].join(', '),
+      ),
+      unknown.calories
+        ? el(
+            'p',
+            { class: 'hint' },
+            'Some calories are unknown and not counted. Tap an item to ' +
+              'add them.',
+          )
+        : null,
+    );
+    saveButton.textContent = editing
+      ? 'Save changes'
+      : `Save to ${mealLabel()}`;
   };
-  const renderItems = () => {
+
+  const paintList = () => {
     list.replaceChildren(
       ...d.items.map((item) =>
-        itemCard(item, {
-          onChange: refreshTotals,
-          onRemove: d.items.length > 1 && !editing
-            ? () => {
-                d.items = d.items.filter((i) => i !== item);
-                renderItems();
-              }
-            : null,
+        itemRow(item, {
+          valid: isValidAmount(item.amount),
+          onStep: (direction) => {
+            item.amount = nutrition.stepAmount(
+              isValidAmount(item.amount)
+                ? item.amount
+                : { ...item.amount, value: 0 },
+              direction,
+            );
+            paintList();
+            paintSummary();
+          },
+          onOpen: () => openEditor(item),
         }),
       ),
     );
-    refreshTotals();
   };
-  renderItems();
 
-  const anyEstimate = d.items.some((i) => i.estimate);
-  const mealSelect = el(
-    'select',
-    {
-      class: 'input',
-      value: d.meal,
-      onchange: (e) => {
-        d.meal = e.target.value;
+  const openEditor = (item) => {
+    const canRemove = !editing && d.items.length > 1;
+    let close = null;
+    const editor = itemEditor(item, {
+      onChange: paintSummary,
+      onRemove: canRemove
+        ? () => {
+            d.items = d.items.filter((i) => i !== item);
+            close();
+          }
+        : null,
+    });
+    close = ui.openSheet(item.name.trim() || 'Food', editor, {
+      onClose: () => {
+        paintList();
+        paintSummary();
       },
-    },
-    draft.MEALS.map(([key, label]) => el('option', { value: key }, label)),
-  );
-  const dateInput = el('input', {
-    type: 'date',
-    class: 'input',
-    value: d.date,
-    onchange: (e) => {
-      // A cleared date box would otherwise show blank but save the old date.
-      if (dates.isValidKey(e.target.value)) d.date = e.target.value;
-      else e.target.value = d.date;
-    },
-  });
+    });
+  };
+
+  const paintWhen = () => {
+    const label = draft.MEALS.find(([key]) => key === d.meal)[1];
+    ui.replace(
+      whenRow,
+      el(
+        'button',
+        { type: 'button', class: 'when-row', onclick: openWhen },
+        el('span', { class: 'subtle' }, 'Logging to'),
+        el(
+          'span',
+          { class: 'when-value' },
+          `${label}, ${dates.labelForKey(d.date)}`,
+        ),
+        ui.icon('next'),
+      ),
+    );
+  };
+
+  const openWhen = () => {
+    const dateInput = el('input', {
+      type: 'date',
+      class: 'input',
+      value: d.date,
+      onchange: (e) => {
+        // A cleared date box would otherwise show blank but save the old date.
+        if (dates.isValidKey(e.target.value)) d.date = e.target.value;
+        else e.target.value = d.date;
+      },
+    });
+    ui.openSheet(
+      'Meal and day',
+      [
+        ui.segmented('review-meal', draft.MEALS, d.meal, (meal) => {
+          d.meal = meal;
+        }),
+        ui.field('Day', dateInput),
+      ],
+      {
+        onClose: () => {
+          paintWhen();
+          paintSummary();
+        },
+      },
+    );
+  };
 
   let saving = false;
-  const save = async (e) => {
+  saveButton.addEventListener('click', async () => {
     // Ignore a second tap while the first save is still writing.
     if (saving) return;
     const problems = validate(d.items);
-    errorBox.replaceChildren(
-      ...problems.map((p) => ui.notice(p, 'error')),
-    );
+    ui.replace(errorBox, problems.map((p) => ui.notice(p, 'error')));
     if (problems.length) {
       errorBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
     saving = true;
-    const button = e.currentTarget;
-    button.disabled = true;
+    saveButton.disabled = true;
     try {
       await saveDraft(d);
     } catch {
       saving = false;
-      button.disabled = false;
-      errorBox.replaceChildren(
+      saveButton.disabled = false;
+      ui.replace(
+        errorBox,
         ui.notice('Saving failed. Nothing was saved; try again.', 'error'),
       );
       return;
@@ -151,85 +213,234 @@ export async function render(root, { arg }) {
     db.requestPersistence();
     const date = d.date;
     draft.clearDraft();
-    ui.toast(editing ? 'Entry updated' : 'Saved to diary');
+    ui.toast(editing ? 'Entry updated' : 'Saved');
     location.hash = `#/today?date=${date}`;
-  };
+  });
+
+  const retake = photo.photoPicker(
+    (p) => {
+      draft.setPendingPhoto(p);
+      location.replace(`#/ai?mode=photo&date=${d.date}&meal=${d.meal}`);
+    },
+    (message) => ui.replace(errorBox, ui.notice(message, 'error')),
+  );
+
+  let photoEl = null;
+  if (d.photo) {
+    photoUrl = URL.createObjectURL(d.photo.blob);
+    photoEl = el('img', {
+      class: 'meal-photo',
+      src: photoUrl,
+      alt: 'Your meal',
+    });
+  }
+
+  const anyEstimate = d.items.some((i) => i.estimate);
+  let headerAction;
+  if (d.photo && !editing) {
+    headerAction = ui.headerAction('Retake', retake.open);
+  } else {
+    headerAction = ui.headerAction('Cancel', () => {
+      draft.clearDraft();
+      location.hash = backHash;
+    });
+  }
 
   ui.mount(
     root,
-    ui.pageHeader(editing ? 'Edit entry' : 'Review', { back: backHash }),
+    ui.pageHeader(editing ? 'Edit entry' : 'Look right?', {
+      action: headerAction,
+    }),
+    retake.input,
+    photoEl,
+    summary,
     anyEstimate
-      ? ui.notice(
-          'These values are AI estimates. Check names, amounts and numbers ' +
-            'before saving.',
-          'warn',
+      ? el(
+          'p',
+          { class: 'hint' },
+          'AI estimates can be off. Adjust amounts with − and +, or tap a ' +
+            'food to fix its name and numbers.',
         )
       : null,
     list,
-    el(
-      'section',
-      { class: 'card' },
-      el(
-        'div',
-        { class: 'row-2' },
-        ui.field('Meal', mealSelect),
-        ui.field('Date', dateInput),
-      ),
-      totalsLine,
-    ),
+    editing
+      ? null
+      : el(
+          'button',
+          {
+            type: 'button',
+            class: 'link add-missed',
+            onclick: () => {
+              const item = draft.makeItem({ source: 'manual' });
+              d.items.push(item);
+              paintList();
+              paintSummary();
+              openEditor(item);
+            },
+          },
+          anyEstimate ? 'Add something it missed' : 'Add another food',
+        ),
+    whenRow,
     errorBox,
+    saveButton,
+    editing
+      ? el(
+          'button',
+          {
+            type: 'button',
+            class: 'link danger center-link',
+            onclick: async () => {
+              const ok = await ui.confirmSheet('Delete this entry?', {
+                confirmLabel: 'Delete',
+                destructive: true,
+              });
+              if (!ok) return;
+              await db.deleteOne('entries', d.entry.id);
+              draft.clearDraft();
+              ui.toast('Entry deleted');
+              location.hash = `#/meal/${d.entry.meal}?date=${d.entry.date}`;
+            },
+          },
+          'Delete entry',
+        )
+      : null,
+  );
+  paintList();
+  paintSummary();
+  paintWhen();
+  const first = Number(params.get('edit'));
+  if (params.has('edit') && d.items[first]) openEditor(d.items[first]);
+
+  return () => {
+    if (photoUrl) URL.revokeObjectURL(photoUrl);
+  };
+}
+
+/**
+ * Load the draft to review: a saved entry, or the current draft.
+ *
+ * @param root - Container, used for the missing-entry message.
+ * @param arg - Entry id, or empty for the current draft.
+ * @returns The draft, or null if there is nothing to show.
+ */
+async function loadDraft(root, arg) {
+  if (arg) {
+    const entry = await db.getOne('entries', arg);
+    if (!entry) {
+      ui.mount(
+        root,
+        ui.pageHeader('Entry', { back: '#/today', backLabel: 'Today' }),
+        ui.notice('This entry no longer exists.', 'warn'),
+      );
+      return null;
+    }
+    return draft.setDraft({
+      date: entry.date,
+      meal: entry.meal,
+      mode: 'edit',
+      entry,
+      items: [draft.makeItem({ ...entry })],
+    });
+  }
+  const d = draft.getDraft();
+  if (!d || d.items.length === 0) {
+    location.replace('#/today');
+    return null;
+  }
+  return d;
+}
+
+/**
+ * Describe an amount briefly, e.g. "150 g" or "1.5 servings".
+ *
+ * @param food - A canonical food.
+ * @param amount - `{ value, unit }`.
+ * @returns The label.
+ */
+function amountLabel(food, amount) {
+  const v = amount.value;
+  if (amount.unit === 'g') return `${ui.fmtNumber(v, 0)} g`;
+  if (v === 1 && food.servingLabel && food.servingLabel !== 'AI portion') {
+    return food.servingLabel;
+  }
+  return `${ui.fmtNumber(v, 2)} serving${v === 1 ? '' : 's'}`;
+}
+
+/**
+ * Build one review row: name and calories, and a − amount + stepper.
+ *
+ * @param item - A draft item.
+ * @param handlers - `{ valid, onStep, onOpen }`.
+ * @returns The list item.
+ */
+function itemRow(item, { valid, onStep, onOpen }) {
+  const kcal = valid
+    ? nutrition.nutrientsFor(item.food, item.amount).calories
+    : null;
+  const name = item.name.trim();
+  const amountText = valid ? amountLabel(item.food, item.amount) : '–';
+  return el(
+    'li',
+    { class: 'review-row' },
+    el(
+      'button',
+      {
+        type: 'button',
+        class: 'review-main',
+        'aria-label': `Edit ${name || 'unnamed food'}`,
+        onclick: onOpen,
+      },
+      el(
+        'span',
+        { class: name ? 'food-name' : 'food-name missing' },
+        name || 'Add a name',
+      ),
+      el(
+        'span',
+        { class: 'food-meta' },
+        kcal === null ? 'calories unknown' : `${ui.fmtKcal(kcal)} cal`,
+      ),
+    ),
     el(
       'div',
-      { class: 'actions' },
+      { class: 'stepper' },
       el(
         'button',
-        { type: 'button', class: 'button primary', onclick: save },
-        editing
-          ? 'Save changes'
-          : `Save ${d.items.length} item${d.items.length > 1 ? 's' : ''}`,
-      ),
-      editing
-        ? el(
-            'button',
-            {
-              type: 'button',
-              class: 'button danger-outline',
-              onclick: async () => {
-                const ok = await ui.confirmSheet('Delete this entry?', {
-                  confirmLabel: 'Delete',
-                  destructive: true,
-                });
-                if (!ok) return;
-                await db.deleteOne('entries', d.entry.id);
-                draft.clearDraft();
-                ui.toast('Entry deleted');
-                location.hash = `#/today?date=${d.entry.date}`;
-              },
-            },
-            'Delete entry',
-          )
-        : null,
-      el(
-        'a',
         {
-          class: 'button secondary',
-          href: backHash,
-          onclick: () => draft.clearDraft(),
+          type: 'button',
+          class: 'step-button',
+          'aria-label': `Less ${name || 'food'}`,
+          onclick: () => onStep(-1),
         },
-        'Cancel',
+        '−',
+      ),
+      el(
+        'span',
+        { class: 'step-value', 'aria-live': 'polite' },
+        amountText,
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'step-button',
+          'aria-label': `More ${name || 'food'}`,
+          onclick: () => onStep(1),
+        },
+        '+',
       ),
     ),
   );
 }
 
 /**
- * Build the editor card for one item. Mutates `item` as the user types.
+ * Build the full editor for one item. Mutates `item` as the user types.
  *
  * @param item - A draft item.
  * @param handlers - `{ onChange, onRemove }`.
- * @returns The card element.
+ * @returns The editor element.
  */
-function itemCard(item, { onChange, onRemove }) {
+function itemEditor(item, { onChange, onRemove }) {
   const nutrientInputs = {};
 
   const syncNutrients = () => {
@@ -254,19 +465,22 @@ function itemCard(item, { onChange, onRemove }) {
     },
   });
 
+  const setAmountValid = (valid) => {
+    amountInput.classList.toggle('invalid', !valid);
+    // Nutrient edits need a valid amount to solve against, so lock them
+    // instead of silently dropping what the user types.
+    for (const input of Object.values(nutrientInputs)) {
+      input.disabled = !valid;
+    }
+  };
+
   const amountInput = ui.numberInput({
     value: ui.fmtNumber(item.amount.value, 2),
     'aria-label': 'Amount',
     oninput: (e) => {
       const v = ui.parseNumber(e.target.value);
       item.amount = { ...item.amount, value: v };
-      const valid = v > 0 && v <= MAX_AMOUNT;
-      e.target.classList.toggle('invalid', !valid);
-      // Nutrient edits need a valid amount to solve against, so lock
-      // them instead of silently dropping what the user types.
-      for (const input of Object.values(nutrientInputs)) {
-        input.disabled = !valid;
-      }
+      setAmountValid(v > 0 && v <= MAX_AMOUNT);
       syncNutrients();
     },
   });
@@ -331,32 +545,16 @@ function itemCard(item, { onChange, onRemove }) {
   );
 
   const metaBits = [
+    item.estimate ? 'Estimate' : null,
     item.brand,
     draft.SOURCE_LABELS[item.source],
-    item.confidence ? `confidence: ${item.confidence}` : null,
+    item.confidence ? `${item.confidence} confidence` : null,
   ].filter(Boolean);
 
-  const card = el(
-    'section',
-    { class: 'card item-card' },
-    el(
-      'div',
-      { class: 'item-head' },
-      item.estimate ? el('span', { class: 'badge' }, 'Estimate') : null,
-      el('span', { class: 'subtle' }, metaBits.join(' · ')),
-      onRemove
-        ? el(
-            'button',
-            {
-              type: 'button',
-              class: 'icon-button',
-              'aria-label': 'Remove item',
-              onclick: onRemove,
-            },
-            ui.icon('close'),
-          )
-        : null,
-    ),
+  const editor = el(
+    'div',
+    { class: 'item-editor' },
+    el('p', { class: 'subtle' }, metaBits.join(' · ')),
     ui.field('Name', nameInput),
     el(
       'div',
@@ -379,13 +577,25 @@ function itemCard(item, { onChange, onRemove }) {
       { class: 'hint' },
       'Values are for the amount above. Leave a box empty if unknown.',
     ),
+    onRemove
+      ? el(
+          'button',
+          {
+            type: 'button',
+            class: 'link danger center-link',
+            onclick: onRemove,
+          },
+          'Remove this food',
+        )
+      : null,
   );
   syncNutrients();
-  return card;
+  setAmountValid(item.amount.value > 0 && item.amount.value <= MAX_AMOUNT);
+  return editor;
 }
 
 /**
- * Label a unit option, e.g. "serving (30 g)".
+ * Label a unit option, e.g. "servings (1 cup, 30 g)".
  *
  * @param food - A canonical food.
  * @param unit - 'g' or 'serving'.
@@ -408,8 +618,10 @@ function unitLabel(food, unit) {
 function validate(items) {
   const problems = [];
   items.forEach((item, i) => {
-    const which = items.length > 1 ? `Item ${i + 1}: ` : '';
-    if (!item.name.trim()) problems.push(`${which}Enter a name.`);
+    const which = items.length > 1 ? `Food ${i + 1}: ` : '';
+    if (!item.name.trim()) {
+      problems.push(`${which}Tap the food to add a name.`);
+    }
     if (!(item.amount.value > 0) || item.amount.value > MAX_AMOUNT) {
       problems.push(`${which}Enter an amount between 0 and ${MAX_AMOUNT}.`);
     }

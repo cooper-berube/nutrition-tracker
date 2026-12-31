@@ -5,7 +5,9 @@ import * as nutrition from './nutrition.js';
 /**
  * Total each day's diary entries.
  *
- * A day with no entries has null totals (no data), not zero.
+ * A day with no entries has null totals (no data), not zero. A nutrient
+ * that is unknown for every entry of a day is null too, so it can't pull
+ * averages toward zero or draw as an empty bar.
  *
  * @param entries - Diary entries with `date` and `nutrients`.
  * @param keys - Date keys to report, in order.
@@ -20,7 +22,11 @@ export function dailyTotals(entries, keys) {
     if (list.length === 0) {
       return { date, count: 0, totals: null, unknown: null };
     }
-    return { date, count: list.length, ...nutrition.sumNutrients(list) };
+    const { totals, unknown } = nutrition.sumNutrients(list);
+    for (const key of Object.keys(totals)) {
+      if (unknown[key] === list.length) totals[key] = null;
+    }
+    return { date, count: list.length, totals, unknown };
   });
 }
 
