@@ -4,6 +4,8 @@ import * as db from '../db.js';
 import * as draft from '../draft.js';
 import * as dates from '../lib/dates.js';
 import * as nutrition from '../lib/nutrition.js';
+import * as stats from '../lib/stats.js';
+import * as units from '../lib/units.js';
 import * as prefs from '../prefs.js';
 import * as ui from '../ui/components.js';
 
@@ -22,9 +24,10 @@ export async function render(root, { params }) {
   const today = dates.todayKey();
   const requested = params.get('date');
   const date = dates.isValidKey(requested) ? requested : today;
-  const [entries, goals] = await Promise.all([
+  const [entries, goals, settings] = await Promise.all([
     db.listEntries(date),
     prefs.getGoals(),
+    prefs.getSettings(),
   ]);
   const sums = nutrition.sumNutrients(entries.map((e) => e.nutrients));
 
@@ -34,6 +37,7 @@ export async function render(root, { params }) {
     backToToday(date, today),
     caloriesCard(sums, goals),
     macrosCard(sums, goals),
+    await waterCard(date, goals.waterMl, settings.waterUnit),
     mealsList(entries, date),
     el(
       'a',
@@ -45,6 +49,101 @@ export async function render(root, { params }) {
       'Add food',
     ),
   );
+}
+
+/** Quick-add sizes in each water unit. */
+const WATER_STEPS = { oz: [8, 12, 16], ml: [250, 350, 500] };
+
+/**
+ * Build the water card. It refreshes itself in place after changes.
+ *
+ * @param date - The day shown.
+ * @param goalMl - Daily goal in millilitres, or null.
+ * @param unit - 'oz' or 'ml'.
+ * @returns The card.
+ */
+async function waterCard(date, goalMl, unit) {
+  const card = el('section', { class: 'card water', 'aria-label': 'Water' });
+  const label = unit === 'oz' ? 'fl oz' : 'ml';
+  const show = (ml) => ui.fmtNumber(units.fromMl(ml, unit), 0);
+
+  const add = async (amount) => {
+    const record = {
+      id: crypto.randomUUID(),
+      date,
+      ml: Math.round(units.toMl(amount, unit) * 10) / 10,
+      createdAt: Date.now(),
+    };
+    await db.putOne('water', record);
+    await refresh();
+    ui.toast(`Added ${amount} ${label}`, {
+      actionLabel: 'Undo',
+      onAction: async () => {
+        await db.deleteOne('water', record.id);
+        await refresh();
+      },
+    });
+  };
+
+  const undoLast = async () => {
+    const records = await db.getByDate('water', date);
+    const last = records.sort((a, b) => b.createdAt - a.createdAt)[0];
+    if (!last) return;
+    await db.deleteOne('water', last.id);
+    await refresh();
+    ui.toast(`Removed ${show(last.ml)} ${label}`);
+  };
+
+  const refresh = async () => {
+    const records = await db.getByDate('water', date);
+    const total = stats.totalWater(records);
+    ui.replace(
+      card,
+      el(
+        'div',
+        { class: 'macro-head' },
+        el('span', { class: 'macro-name' }, ui.icon('water'), 'Water'),
+        el(
+          'span',
+          { class: 'macro-value' },
+          `${show(total)}${goalMl ? ` / ${show(goalMl)}` : ''} ${label}`,
+        ),
+      ),
+      ui.progressBar(total, goalMl),
+      el(
+        'div',
+        { class: 'water-buttons' },
+        WATER_STEPS[unit].map((amount) =>
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'button secondary',
+              'aria-label': `Add ${amount} ${label}`,
+              onclick: () => add(amount),
+            },
+            `+${amount}`,
+          ),
+        ),
+        el(
+          'button',
+          {
+            type: 'button',
+            class: 'button secondary',
+            disabled: records.length === 0,
+            'aria-label': 'Undo last water entry',
+            onclick: undoLast,
+          },
+          'Undo',
+        ),
+      ),
+      goalMl
+        ? null
+        : el('a', { class: 'link', href: '#/goals' }, 'Set a water goal'),
+    );
+  };
+  await refresh();
+  return card;
 }
 
 function dateHeader(date, today) {

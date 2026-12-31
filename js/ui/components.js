@@ -64,6 +64,17 @@ export function mount(node, ...children) {
   appendChildren(node, children);
 }
 
+/**
+ * Replace an element's children, skipping null and false.
+ *
+ * @param node - The parent element.
+ * @param children - Nodes, strings or nested arrays.
+ */
+export function replace(node, ...children) {
+  node.replaceChildren();
+  appendChildren(node, children);
+}
+
 function appendChildren(node, children) {
   for (const child of children) {
     if (child === null || child === undefined || child === false) continue;
