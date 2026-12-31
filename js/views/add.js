@@ -15,6 +15,24 @@ export const tab = 'today';
  */
 const METHODS = [
   {
+    id: 'barcode',
+    icon: 'barcode',
+    title: 'Scan barcode',
+    detail: 'Look up a packaged food in Open Food Facts',
+    start: ({ date, meal }) => {
+      location.hash = `#/scan?date=${date}&meal=${meal}`;
+    },
+  },
+  {
+    id: 'search',
+    icon: 'search',
+    title: 'Search foods',
+    detail: 'Search USDA FoodData Central',
+    start: ({ date, meal }) => {
+      location.hash = `#/search?date=${date}&meal=${meal}`;
+    },
+  },
+  {
     id: 'manual',
     icon: 'edit',
     title: 'Manual entry',
