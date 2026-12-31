@@ -1,0 +1,10 @@
+{
+  "name": "nutrition-tracker",
+  "private": true,
+  "type": "module",
+  "description": "Personal calorie and macro tracker PWA. No build step and no runtime npm dependencies.",
+  "scripts": {
+    "test": "TZ=America/New_York node --test tests/",
+    "serve": "python3 -m http.server 8000"
+  }
+}
