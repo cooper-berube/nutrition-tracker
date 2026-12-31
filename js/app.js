@@ -15,6 +15,7 @@ import * as search from './views/search.js';
 import * as settings from './views/settings.js';
 import * as today from './views/today.js';
 import * as trends from './views/trends.js';
+import * as db from './db.js';
 import * as ui from './ui/components.js';
 
 const ROUTES = {
@@ -88,3 +89,44 @@ async function renderRoute() {
 
 window.addEventListener('hashchange', renderRoute);
 renderRoute();
+db.markFirstUse().catch((err) => console.error(err));
+registerServiceWorker();
+
+/**
+ * Register the service worker and offer a reload when an update is ready.
+ */
+async function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  let reg;
+  try {
+    reg = await navigator.serviceWorker.register('./sw.js', { scope: './' });
+  } catch (err) {
+    console.error('Service worker registration failed', err);
+    return;
+  }
+  const offerUpdate = (worker) => {
+    ui.toast('A new version is ready.', {
+      actionLabel: 'Reload',
+      duration: 60_000,
+      onAction: () => worker.postMessage('SKIP_WAITING'),
+    });
+  };
+  // Only an update needs a prompt; the first install has nothing to replace.
+  if (reg.waiting && navigator.serviceWorker.controller) {
+    offerUpdate(reg.waiting);
+  }
+  reg.addEventListener('updatefound', () => {
+    const worker = reg.installing;
+    worker?.addEventListener('statechange', () => {
+      if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+        offerUpdate(worker);
+      }
+    });
+  });
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloading) return;
+    reloading = true;
+    location.reload();
+  });
+}

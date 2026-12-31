@@ -1,6 +1,7 @@
 /** Today tab: the daily dashboard. */
 
 import * as db from '../db.js';
+import * as backup from '../lib/backup.js';
 import * as draft from '../draft.js';
 import * as dates from '../lib/dates.js';
 import * as nutrition from '../lib/nutrition.js';
@@ -24,10 +25,11 @@ export async function render(root, { params }) {
   const today = dates.todayKey();
   const requested = params.get('date');
   const date = dates.isValidKey(requested) ? requested : today;
-  const [entries, goals, settings] = await Promise.all([
+  const [entries, goals, settings, remind] = await Promise.all([
     db.listEntries(date),
     prefs.getGoals(),
     prefs.getSettings(),
+    shouldRemind(),
   ]);
   const sums = nutrition.sumNutrients(entries.map((e) => e.nutrients));
 
@@ -35,6 +37,18 @@ export async function render(root, { params }) {
     root,
     dateHeader(date, today),
     backToToday(date, today),
+    remind
+      ? ui.notice(
+          "You haven't exported a backup in 14 days. Your diary is stored " +
+            'only on this device.',
+          'warn',
+          el(
+            'a',
+            { class: 'button secondary', href: '#/settings' },
+            'Back up in Settings',
+          ),
+        )
+      : null,
     caloriesCard(sums, goals),
     macrosCard(sums, goals),
     await waterCard(date, goals.waterMl, settings.waterUnit),
@@ -49,6 +63,20 @@ export async function render(root, { params }) {
       'Add food',
     ),
   );
+}
+
+async function shouldRemind() {
+  const [lastExport, firstUse, anyEntry] = await Promise.all([
+    db.getMeta('lastExport'),
+    db.getMeta('firstUse'),
+    db.hasAnyEntry(),
+  ]);
+  return backup.needsBackupReminder({
+    lastExport,
+    firstUse,
+    hasData: anyEntry,
+    now: Date.now(),
+  });
 }
 
 /** Quick-add sizes in each water unit. */

@@ -211,6 +211,25 @@ export async function listEntries(date) {
 }
 
 /**
+ * Check whether the diary has at least one entry.
+ *
+ * @returns True if any entry exists.
+ */
+export async function hasAnyEntry() {
+  const count = await run('entries', 'readonly', (s) => s.count());
+  return count > 0;
+}
+
+/**
+ * Record the first time the app was opened, once.
+ */
+export async function markFirstUse() {
+  if ((await getMeta('firstUse')) === null) {
+    await setMeta('firstUse', Date.now());
+  }
+}
+
+/**
  * Ask the browser not to evict this app's storage under pressure.
  *
  * @returns True if storage is persistent.

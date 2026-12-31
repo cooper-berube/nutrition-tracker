@@ -62,7 +62,8 @@ export async function render(root, { params }) {
 
   const run = async () => {
     const query = input.value.trim();
-    if (!query) return;
+    // Without a key, the notice at the top already explains what to do.
+    if (!query || !apiKey) return;
     const id = ++state.requestId;
     results.replaceChildren(
       el('p', { class: 'subtle center' }, 'Searching…'),

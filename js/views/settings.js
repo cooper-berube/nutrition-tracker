@@ -1,6 +1,8 @@
 /** Settings tab: goals, units, API keys and backup. */
 
 import * as db from '../db.js';
+import * as backup from '../lib/backup.js';
+import * as dates from '../lib/dates.js';
 import * as prefs from '../prefs.js';
 import * as ui from '../ui/components.js';
 
@@ -15,10 +17,11 @@ export const tab = 'settings';
  * @param root - Container element.
  */
 export async function render(root) {
-  const [settings, geminiKey, usdaKey] = await Promise.all([
+  const [settings, geminiKey, usdaKey, lastExport] = await Promise.all([
     prefs.getSettings(),
     db.getSecret('geminiKey'),
     db.getSecret('usdaKey'),
+    db.getMeta('lastExport'),
   ]);
   const setUnit = (key) => async (value) => {
     await prefs.updateSettings({ [key]: value });
@@ -72,6 +75,168 @@ export async function render(root) {
       ),
     ),
     keysCard(settings, geminiKey, usdaKey),
+    backupCard(lastExport),
+    el('p', { class: 'hint center' }, 'Macros · data stays on this device'),
+  );
+}
+
+/**
+ * Export all diary data as a JSON file, without API keys.
+ *
+ * Uses the share sheet on iPhone (Save to Files, AirDrop) when available,
+ * otherwise a download.
+ *
+ * @returns True if the file was shared or downloaded.
+ */
+export async function exportBackup() {
+  const now = new Date();
+  const data = backup.makeBackup(await db.readAllData(), now);
+  const name = backup.backupFileName(now);
+  const json = JSON.stringify(data, null, 1);
+  const file = new File([json], name, { type: 'application/json' });
+  let shared = false;
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: name });
+      shared = true;
+    } catch (err) {
+      if (err?.name === 'AbortError') return false;
+      // NotAllowedError: the tap "expired" while data loaded. Download.
+      if (err?.name !== 'NotAllowedError') throw err;
+    }
+  }
+  if (!shared) downloadFile(file);
+  await db.setMeta('lastExport', Date.now());
+  return true;
+}
+
+function plural(count, one, many = `${one}s`) {
+  return `${count.toLocaleString()} ${count === 1 ? one : many}`;
+}
+
+function downloadFile(file) {
+  const url = URL.createObjectURL(file);
+  const a = el('a', { href: url, download: file.name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/**
+ * Build the backup card: export, import with confirmation, last export.
+ *
+ * @param lastExport - Time of the last export in ms, or null.
+ * @returns The card.
+ */
+function backupCard(lastExport) {
+  const status = el('div', { 'aria-live': 'polite' });
+  const lastLine = el(
+    'p',
+    { class: 'subtle' },
+    lastExport
+      ? `Last export: ${dates.labelForKey(dates.toKey(new Date(lastExport)))}`
+      : 'Never exported.',
+  );
+
+  const fileInput = el('input', {
+    type: 'file',
+    accept: 'application/json,.json',
+    hidden: true,
+    onchange: async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      let parsed;
+      try {
+        parsed = backup.parseBackup(await file.text());
+      } catch (err) {
+        const message =
+          err instanceof backup.BackupError
+            ? err.message
+            : "This file couldn't be read.";
+        status.replaceChildren(
+          ui.notice(`Nothing was imported. ${message}`, 'error'),
+        );
+        return;
+      }
+      const c = parsed.counts;
+      const when = parsed.exportedAt
+        ? ` from ${parsed.exportedAt.toLocaleDateString()}`
+        : '';
+      const ok = await ui.confirmSheet(
+        `Replace all data with this backup${when}?`,
+        {
+          confirmLabel: 'Replace my data',
+          destructive: true,
+          detail:
+            `It has ${plural(c.entries, 'food entry', 'food entries')} ` +
+            `over ${plural(c.days, 'day')}, ${plural(c.weights, 'weight')} ` +
+            `and ${plural(c.water, 'water record')}. Everything ` +
+            'currently on this device will be replaced and cannot be ' +
+            'recovered unless you exported it. API keys are kept.',
+        },
+      );
+      if (!ok) return;
+      try {
+        await db.replaceAllData(parsed.data);
+      } catch {
+        status.replaceChildren(
+          ui.notice(
+            'Import failed. Your existing data was not changed.',
+            'error',
+          ),
+        );
+        return;
+      }
+      ui.toast('Backup restored');
+      location.hash = '#/today';
+    },
+  });
+
+  return el(
+    'section',
+    { class: 'card', id: 'backup' },
+    el('h2', null, 'Backup'),
+    el(
+      'p',
+      { class: 'subtle' },
+      'Your diary is stored only on this iPhone. Export a backup regularly ' +
+        'and keep it in Files or iCloud Drive. Backups never include API ' +
+        'keys.',
+    ),
+    lastLine,
+    el(
+      'button',
+      {
+        type: 'button',
+        class: 'button primary',
+        onclick: async () => {
+          try {
+            if (await exportBackup()) {
+              lastLine.textContent = 'Last export: Today';
+              ui.toast('Backup exported');
+            }
+          } catch {
+            status.replaceChildren(
+              ui.notice("The backup couldn't be exported. Try again.", 'error'),
+            );
+          }
+        },
+      },
+      'Export backup',
+    ),
+    el(
+      'button',
+      {
+        type: 'button',
+        class: 'button secondary',
+        onclick: () => fileInput.click(),
+      },
+      'Import backup…',
+    ),
+    fileInput,
+    status,
   );
 }
 
