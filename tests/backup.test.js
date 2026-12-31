@@ -71,6 +71,8 @@ test('parseBackup rejects files from elsewhere and newer versions', () => {
   assert.throws(() => backup.parseBackup('{"app":"other"}'), /isn't a backup/);
   const newer = { ...backup.makeBackup(sampleData()), version: 99 };
   assert.throws(() => backup.parseBackup(JSON.stringify(newer)), /newer/);
+  const zero = { ...backup.makeBackup(sampleData()), version: 0 };
+  assert.throws(() => backup.parseBackup(JSON.stringify(zero)), /unknown/);
 });
 
 test('parseBackup rejects bad records with a useful message', () => {
@@ -78,6 +80,7 @@ test('parseBackup rejects bad records with a useful message', () => {
     [(d) => (d.entries[0].date = '2026-02-30'), /Food record 1 .*date/],
     [(d) => (d.entries[0].meal = 'brunch'), /meal/],
     [(d) => (d.entries[0].amount.value = 0), /amount/],
+    [(d) => (d.entries[0].amount.value = 1e9), /amount/],
     [(d) => (d.entries[0].food.values.calories = -5), /nutrient/],
     [(d) => (d.entries[0].nutrients.protein = 'lots'), /totals/],
     [(d) => d.entries.push({ ...d.entries[0] }), /repeats an id/],

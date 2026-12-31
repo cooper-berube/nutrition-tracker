@@ -19,6 +19,7 @@ export const REMINDER_DAYS = 14;
 
 const MEALS = ['breakfast', 'lunch', 'dinner', 'snack'];
 const MAX_RECORDS = 200_000;
+const MAX_AMOUNT = 100_000;
 // Belt and braces: drop anything that looks like a credential.
 const SECRET_KEY_RE = /key|token|secret|password/i;
 
@@ -109,7 +110,8 @@ function checkEntry(e) {
     return 'has an invalid serving size';
   }
   const a = e.amount;
-  if (!isObj(a) || !isPos(a.value) || !['g', 'serving'].includes(a.unit)) {
+  const unitOk = ['g', 'serving'].includes(a?.unit);
+  if (!isObj(a) || !isPos(a.value) || a.value > MAX_AMOUNT || !unitOk) {
     return 'has an invalid amount';
   }
   if (!validNutrients(e.nutrients)) return 'has invalid totals';
@@ -174,7 +176,10 @@ export function parseBackup(text) {
   if (!isObj(obj) || obj.app !== APP_ID) {
     throw new BackupError("This file isn't a backup from this app.");
   }
-  if (!Number.isInteger(obj.version) || obj.version > FORMAT_VERSION) {
+  if (!Number.isInteger(obj.version) || obj.version < 1) {
+    throw new BackupError('This backup has an unknown format version.');
+  }
+  if (obj.version > FORMAT_VERSION) {
     throw new BackupError(
       'This backup was made by a newer version of the app. Update the app ' +
         'and try again.',

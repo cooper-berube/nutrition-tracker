@@ -16,6 +16,7 @@ import * as settings from './views/settings.js';
 import * as today from './views/today.js';
 import * as trends from './views/trends.js';
 import * as db from './db.js';
+import * as dates from './lib/dates.js';
 import * as ui from './ui/components.js';
 
 const ROUTES = {
@@ -33,11 +34,21 @@ const ROUTES = {
 
 let renderToken = 0;
 let cleanup = null;
+let renderedDay = dates.todayKey();
+
+function safeDecode(part) {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    // A malformed escape such as a lone "%" would otherwise throw.
+    return part;
+  }
+}
 
 function parseHash() {
   const raw = location.hash.replace(/^#\/?/, '');
   const [path, query = ''] = raw.split('?');
-  const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
+  const parts = path.split('/').filter(Boolean).map(safeDecode);
   return {
     name: parts[0] ?? 'today',
     arg: parts[1] ?? null,
@@ -60,6 +71,7 @@ async function renderRoute() {
   cleanup?.();
   cleanup = null;
   const route = parseHash();
+  renderedDay = dates.todayKey();
   const view = ROUTES[route.name] ?? today;
   updateTabs(view.tab);
   const page = ui.el('div', { class: 'page' });
@@ -88,15 +100,32 @@ async function renderRoute() {
 }
 
 window.addEventListener('hashchange', renderRoute);
+document.addEventListener('visibilitychange', refreshIfNewDay);
 renderRoute();
 db.markFirstUse().catch((err) => console.error(err));
 registerServiceWorker();
+
+/**
+ * Re-render when the app resumes on a new day, so "Today" isn't yesterday.
+ *
+ * Home Screen apps can stay suspended overnight. Only screens that default
+ * to today are refreshed, and never mid-edit, so nothing typed is lost.
+ */
+function refreshIfNewDay() {
+  if (document.hidden || dates.todayKey() === renderedDay) return;
+  const { name, params } = parseHash();
+  const followsToday = name === 'today' || name === 'trends';
+  if (followsToday && !params.has('date')) renderRoute();
+}
 
 /**
  * Register the service worker and offer a reload when an update is ready.
  */
 async function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
+  // On first install, clients.claim() also fires controllerchange; only a
+  // page that already had a worker should reload to pick up an update.
+  const hadController = Boolean(navigator.serviceWorker.controller);
   let reg;
   try {
     reg = await navigator.serviceWorker.register('./sw.js', { scope: './' });
@@ -125,7 +154,7 @@ async function registerServiceWorker() {
   });
   let reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloading) return;
+    if (reloading || !hadController) return;
     reloading = true;
     location.reload();
   });

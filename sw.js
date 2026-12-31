@@ -1,11 +1,12 @@
 /**
  * Service worker: caches the app so it opens offline.
  *
- * Bump VERSION whenever any app file changes, or phones keep the old copy.
- * tests/sw.test.js checks that ASSETS lists every file the app ships.
+ * VERSION is a hash of the app's files and ASSETS lists them; both are
+ * written by `npm run stamp`. A new VERSION makes phones update.
+ * tests/sw.test.js fails if either is out of date.
  */
 
-const VERSION = 'v1';
+const VERSION = '44b9cdea2848';
 const CACHE = `macros-${VERSION}`;
 
 const ASSETS = [
@@ -25,6 +26,7 @@ const ASSETS = [
   './js/db.js',
   './js/draft.js',
   './js/lib/backup.js',
+  './js/lib/barcode.js',
   './js/lib/bmr.js',
   './js/lib/dates.js',
   './js/lib/image.js',

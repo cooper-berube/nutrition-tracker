@@ -78,6 +78,26 @@ export function putOne(store, value) {
 }
 
 /**
+ * Insert or replace several records in one transaction.
+ *
+ * If any write fails, none of them are kept.
+ *
+ * @param store - Store name.
+ * @param values - The records.
+ */
+export async function putMany(store, values) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, 'readwrite');
+    const s = tx.objectStore(store);
+    for (const v of values) s.put(v);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('Transaction aborted'));
+  });
+}
+
+/**
  * Delete one record by key.
  *
  * @param store - Store name.

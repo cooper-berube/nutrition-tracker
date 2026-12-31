@@ -10,6 +10,8 @@
 /** Nutrient fields tracked by the app, in display order. */
 export const NUTRIENTS = ['calories', 'protein', 'carbs', 'fat'];
 
+const DECIMAL_RE = /^\d+(\.\d+)?$|^\.\d+$/;
+
 /** Kilojoules per kilocalorie (thermochemical calorie). */
 export const KJ_PER_KCAL = 4.184;
 
@@ -20,8 +22,16 @@ export const KJ_PER_KCAL = 4.184;
  * @returns The number, or null if the value is missing or invalid.
  */
 export function toNutrientValue(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const n = typeof value === 'number' ? value : Number(value);
+  let n;
+  if (typeof value === 'number') {
+    n = value;
+  } else if (typeof value === 'string' && DECIMAL_RE.test(value.trim())) {
+    n = Number(value.trim());
+  } else {
+    // Booleans, arrays, blanks and odd strings like "0x10" are unknown;
+    // Number() would quietly turn several of them into 0.
+    return null;
+  }
   if (!Number.isFinite(n) || n < 0) return null;
   return n;
 }
@@ -198,8 +208,9 @@ export function convertAmount(food, amount, unit) {
   const sg = food.servingGrams;
   const value = toNutrientValue(amount.value);
   if (sg && value !== null) {
-    const converted = unit === 'g' ? value * sg : value / sg;
-    return { value: roundTo(converted, unit === 'g' ? 0 : 2), unit };
+    // Not rounded: rounding here would change the totals just by toggling
+    // the unit. Inputs round for display only.
+    return { value: unit === 'g' ? value * sg : value / sg, unit };
   }
   return { value: unit === 'g' ? 100 : 1, unit };
 }

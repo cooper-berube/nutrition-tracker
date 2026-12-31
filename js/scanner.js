@@ -4,6 +4,8 @@
  * The reader is loaded on first use so it doesn't slow down app start.
  */
 
+import * as barcode from './lib/barcode.js';
+
 const FORMATS = ['EAN13', 'EAN8', 'UPCA', 'UPCE'];
 const SCAN_INTERVAL_MS = 120;
 const CROP_WIDTH = 720;
@@ -57,7 +59,9 @@ async function readFrom(input) {
     maxNumberOfSymbols: 1,
   });
   const hit = results.find((r) => r.isValid && r.text);
-  return hit ? hit.text : null;
+  if (!hit) return null;
+  if (hit.format === 'UPCE') return barcode.upcEToUpcA(hit.text) ?? hit.text;
+  return hit.text;
 }
 
 /**
@@ -147,42 +151,43 @@ export async function startScanner(video, onDetect) {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   let lastText = null;
 
-  const tick = async () => {
-    if (stopped) return;
+  const readFrame = async () => {
     const vw = video.videoWidth;
     const vh = video.videoHeight;
-    if (vw && vh) {
-      // Read the middle band of the frame, where the guide box is.
-      const sw = vw * 0.8;
-      const sh = vh * 0.5;
-      const scale = Math.min(1, CROP_WIDTH / sw);
-      canvas.width = Math.round(sw * scale);
-      canvas.height = Math.round(sh * scale);
-      ctx.drawImage(
-        video,
-        (vw - sw) / 2,
-        (vh - sh) / 2,
-        sw,
-        sh,
-        0,
-        0,
-        canvas.width,
-        canvas.height,
-      );
-      try {
-        const text = await readFrom(
-          ctx.getImageData(0, 0, canvas.width, canvas.height),
-        );
-        if (stopped) return;
-        if (text && text === lastText) {
-          stop();
-          onDetect(text);
-          return;
-        }
-        lastText = text;
-      } catch {
-        // A single bad frame is not fatal; keep scanning.
+    if (!vw || !vh) return null;
+    // Read the middle band of the frame, where the guide box is.
+    const sw = vw * 0.8;
+    const sh = vh * 0.5;
+    const scale = Math.min(1, CROP_WIDTH / sw);
+    canvas.width = Math.round(sw * scale);
+    canvas.height = Math.round(sh * scale);
+    ctx.drawImage(
+      video,
+      (vw - sw) / 2,
+      (vh - sh) / 2,
+      sw,
+      sh,
+      0,
+      0,
+      canvas.width,
+      canvas.height,
+    );
+    return readFrom(ctx.getImageData(0, 0, canvas.width, canvas.height));
+  };
+
+  const tick = async () => {
+    if (stopped) return;
+    try {
+      const text = await readFrame();
+      if (stopped) return;
+      if (text && text === lastText) {
+        stop();
+        onDetect(text);
+        return;
       }
+      lastText = text;
+    } catch {
+      // A single bad frame is not fatal; keep scanning.
     }
     timer = setTimeout(tick, SCAN_INTERVAL_MS);
   };

@@ -84,16 +84,15 @@ export async function render(root) {
  * Export all diary data as a JSON file, without API keys.
  *
  * Uses the share sheet on iPhone (Save to Files, AirDrop) when available,
- * otherwise a download.
+ * otherwise a download. Pass a file prepared before the tap: iOS only
+ * allows share() straight after a tap, so loading data first can block it.
  *
+ * @param prepared - A file from buildBackupFile, or null to build one now.
  * @returns True if the file was shared or downloaded.
  */
-export async function exportBackup() {
-  const now = new Date();
-  const data = backup.makeBackup(await db.readAllData(), now);
-  const name = backup.backupFileName(now);
-  const json = JSON.stringify(data, null, 1);
-  const file = new File([json], name, { type: 'application/json' });
+export async function exportBackup(prepared = null) {
+  const file = prepared ?? (await buildBackupFile());
+  const name = file.name;
   let shared = false;
   if (navigator.canShare?.({ files: [file] })) {
     try {
@@ -108,6 +107,20 @@ export async function exportBackup() {
   if (!shared) downloadFile(file);
   await db.setMeta('lastExport', Date.now());
   return true;
+}
+
+/**
+ * Build the backup file from the current data.
+ *
+ * @returns A JSON File named for today's date.
+ */
+export async function buildBackupFile() {
+  const now = new Date();
+  const data = backup.makeBackup(await db.readAllData(), now);
+  const json = JSON.stringify(data, null, 1);
+  return new File([json], backup.backupFileName(now), {
+    type: 'application/json',
+  });
 }
 
 function plural(count, one, many = `${one}s`) {
@@ -131,6 +144,13 @@ function downloadFile(file) {
  */
 function backupCard(lastExport) {
   const status = el('div', { 'aria-live': 'polite' });
+  // Data can't change while Settings is open, so prepare the file now.
+  let prepared = null;
+  buildBackupFile()
+    .then((file) => {
+      prepared = file;
+    })
+    .catch(() => {});
   const lastLine = el(
     'p',
     { class: 'subtle' },
@@ -213,7 +233,7 @@ function backupCard(lastExport) {
         class: 'button primary',
         onclick: async () => {
           try {
-            if (await exportBackup()) {
+            if (await exportBackup(prepared)) {
               lastLine.textContent = 'Last export: Today';
               ui.toast('Backup exported');
             }
@@ -353,7 +373,12 @@ function keyField(label, name, saved) {
           type: 'button',
           class: 'button primary',
           onclick: async () => {
-            await db.setSecret(name, input.value);
+            try {
+              await db.setSecret(name, input.value);
+            } catch {
+              ui.toast("Couldn't save the key. Try again.", { error: true });
+              return;
+            }
             const has = Boolean(input.value.trim());
             status.textContent = has ? 'Saved on device.' : 'Not set.';
             ui.toast(has ? 'Key saved' : 'Key removed');
@@ -367,8 +392,13 @@ function keyField(label, name, saved) {
           type: 'button',
           class: 'button secondary',
           onclick: async () => {
+            try {
+              await db.setSecret(name, '');
+            } catch {
+              ui.toast("Couldn't remove the key. Try again.", { error: true });
+              return;
+            }
             input.value = '';
-            await db.setSecret(name, '');
             status.textContent = 'Not set.';
             ui.toast('Key removed');
           },

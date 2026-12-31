@@ -18,6 +18,28 @@ test('toNutrientValue treats missing and invalid values as unknown', () => {
   assert.equal(n.toNutrientValue(Number.NaN), null);
   assert.equal(n.toNutrientValue(0), 0);
   assert.equal(n.toNutrientValue('12.5'), 12.5);
+  assert.equal(n.toNutrientValue(' 7 '), 7);
+  // Number() would turn these into 0 or 1; they must stay unknown.
+  assert.equal(n.toNutrientValue('   '), null);
+  assert.equal(n.toNutrientValue(false), null);
+  assert.equal(n.toNutrientValue(true), null);
+  assert.equal(n.toNutrientValue([]), null);
+  assert.equal(n.toNutrientValue('0x10'), null);
+  assert.equal(n.toNutrientValue('1e3'), null);
+  assert.equal(n.toNutrientValue(Infinity), null);
+});
+
+test('toggling units back and forth keeps the same totals', () => {
+  const food = n.makeFood({
+    per100g: { calories: 500 },
+    servingGrams: 28.35,
+  });
+  const serving = { value: 1, unit: 'serving' };
+  const grams = n.convertAmount(food, serving, 'g');
+  const back = n.convertAmount(food, grams, 'serving');
+  const kcal = n.nutrientsFor(food, serving).calories;
+  close(n.nutrientsFor(food, grams).calories, kcal);
+  close(n.nutrientsFor(food, back).calories, kcal);
 });
 
 test('energyToKcal converts kJ and keeps unknown', () => {

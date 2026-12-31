@@ -1,38 +1,21 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import * as swAssets from '../scripts/sw-assets.mjs';
+
 const ROOT = new URL('..', import.meta.url).pathname;
+const sw = swAssets.readSw(readFileSync(join(ROOT, 'sw.js'), 'utf8'));
 
-function walk(dir) {
-  return readdirSync(join(ROOT, dir)).flatMap((name) => {
-    const rel = join(dir, name);
-    return statSync(join(ROOT, rel)).isDirectory() ? walk(rel) : [rel];
-  });
-}
-
-function assetsFromSw() {
-  const src = readFileSync(join(ROOT, 'sw.js'), 'utf8');
-  const block = /const ASSETS = \[([\s\S]*?)\];/.exec(src)[1];
-  return [...block.matchAll(/'([^']+)'/g)].map((m) => m[1]);
-}
-
-test('service worker precaches every shipped file', () => {
-  const shipped = ['css', 'js', 'vendor', 'icons']
-    .flatMap(walk)
-    .filter((f) => !/\.(md|svg)$/.test(f) && !f.endsWith('LICENSE'))
-    .map((f) => `./${f}`);
-  const listed = new Set(assetsFromSw());
-  const missing = shipped.filter((f) => !listed.has(f));
-  assert.deepEqual(missing, [], 'add to ASSETS in sw.js and bump VERSION');
+test('service worker precaches exactly the shipped files', () => {
+  assert.deepEqual(sw.assets, swAssets.listAssets(ROOT), 'run npm run stamp');
 });
 
-test('service worker lists no files that do not exist', () => {
-  for (const asset of assetsFromSw()) {
-    if (asset === './') continue;
-    assert.ok(statSync(join(ROOT, asset)).isFile(), asset);
-  }
+test('service worker VERSION matches the files (run npm run stamp)', () => {
+  // Without a new VERSION, installed phones would keep the old copy.
+  const expected = swAssets.contentVersion(ROOT, swAssets.listAssets(ROOT));
+  assert.equal(sw.version, expected, 'run npm run stamp');
 });
 
 test('manifest icons exist and paths are relative', () => {

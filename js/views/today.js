@@ -359,7 +359,7 @@ function entryRow(entry) {
     null,
     el(
       'a',
-      { class: 'entry', href: `#/entry/${entry.id}` },
+      { class: 'entry', href: `#/entry/${encodeURIComponent(entry.id)}` },
       el(
         'div',
         { class: 'entry-main' },

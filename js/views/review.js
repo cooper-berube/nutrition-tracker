@@ -16,6 +16,9 @@ const { el } = ui;
 /** The tab this view belongs to. */
 export const tab = 'today';
 
+/** Largest amount accepted, in grams or servings. */
+const MAX_AMOUNT = 100_000;
+
 const NUTRIENT_FIELDS = [
   ['calories', 'Calories', 'kcal'],
   ['protein', 'Protein', 'g'],
@@ -114,11 +117,16 @@ export async function render(root, { arg }) {
     class: 'input',
     value: d.date,
     onchange: (e) => {
+      // A cleared date box would otherwise show blank but save the old date.
       if (dates.isValidKey(e.target.value)) d.date = e.target.value;
+      else e.target.value = d.date;
     },
   });
 
-  const save = async () => {
+  let saving = false;
+  const save = async (e) => {
+    // Ignore a second tap while the first save is still writing.
+    if (saving) return;
     const problems = validate(d.items);
     errorBox.replaceChildren(
       ...problems.map((p) => ui.notice(p, 'error')),
@@ -127,7 +135,19 @@ export async function render(root, { arg }) {
       errorBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
-    await saveDraft(d);
+    saving = true;
+    const button = e.currentTarget;
+    button.disabled = true;
+    try {
+      await saveDraft(d);
+    } catch {
+      saving = false;
+      button.disabled = false;
+      errorBox.replaceChildren(
+        ui.notice('Saving failed. Nothing was saved; try again.', 'error'),
+      );
+      return;
+    }
     db.requestPersistence();
     const date = d.date;
     draft.clearDraft();
@@ -240,7 +260,13 @@ function itemCard(item, { onChange, onRemove }) {
     oninput: (e) => {
       const v = ui.parseNumber(e.target.value);
       item.amount = { ...item.amount, value: v };
-      e.target.classList.toggle('invalid', !(v > 0));
+      const valid = v > 0 && v <= MAX_AMOUNT;
+      e.target.classList.toggle('invalid', !valid);
+      // Nutrient edits need a valid amount to solve against, so lock
+      // them instead of silently dropping what the user types.
+      for (const input of Object.values(nutrientInputs)) {
+        input.disabled = !valid;
+      }
       syncNutrients();
     },
   });
@@ -384,8 +410,8 @@ function validate(items) {
   items.forEach((item, i) => {
     const which = items.length > 1 ? `Item ${i + 1}: ` : '';
     if (!item.name.trim()) problems.push(`${which}Enter a name.`);
-    if (!(item.amount.value > 0)) {
-      problems.push(`${which}Enter an amount greater than zero.`);
+    if (!(item.amount.value > 0) || item.amount.value > MAX_AMOUNT) {
+      problems.push(`${which}Enter an amount between 0 and ${MAX_AMOUNT}.`);
     }
   });
   return problems;
@@ -398,28 +424,27 @@ function validate(items) {
  */
 async function saveDraft(d) {
   const now = Date.now();
-  for (const [i, item] of d.items.entries()) {
-    const existing = d.mode === 'edit' ? d.entry : null;
-    const entry = {
-      id: existing?.id ?? crypto.randomUUID(),
-      date: d.date,
-      meal: d.meal,
-      name: item.name.trim(),
-      brand: item.brand,
-      source: item.source,
-      estimate: item.estimate,
-      confidence: item.confidence,
-      barcode: item.barcode,
-      fdcId: item.fdcId,
-      food: item.food,
-      amount: item.amount,
-      nutrients: nutrition.roundNutrients(
-        nutrition.nutrientsFor(item.food, item.amount),
-      ),
-      // Offset keeps items from one save in their listed order.
-      createdAt: existing?.createdAt ?? now + i,
-      updatedAt: now,
-    };
-    await db.putOne('entries', entry);
-  }
+  const existing = d.mode === 'edit' ? d.entry : null;
+  const entries = d.items.map((item, i) => ({
+    id: existing?.id ?? crypto.randomUUID(),
+    date: d.date,
+    meal: d.meal,
+    name: item.name.trim(),
+    brand: item.brand,
+    source: item.source,
+    estimate: item.estimate,
+    confidence: item.confidence,
+    barcode: item.barcode,
+    fdcId: item.fdcId,
+    food: item.food,
+    amount: item.amount,
+    nutrients: nutrition.roundNutrients(
+      nutrition.nutrientsFor(item.food, item.amount),
+    ),
+    // Offset keeps items from one save in their listed order.
+    createdAt: existing?.createdAt ?? now + i,
+    updatedAt: now,
+  }));
+  // One transaction: either every item is saved or none are.
+  await db.putMany('entries', entries);
 }
